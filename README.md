@@ -2,7 +2,7 @@
 
 Internet of Things Messaging Protocol (ITMP)
 
-ITMP is a routable protocol that provides two messaging patterns: Publish & Subscribe and Remote Procedure Calls, and the Service Discovery ability. It is intended to connect application components in distributed applications. ITMP uses WebSocket as its default transport, but can be transmitted via any other protocol that allows for bi-directional, and message-oriented communications.
+ITMP is a routable protocol that provides two messaging patterns: Publish & Subscribe and Remote Procedure Calls, and the Service Discovery ability. It is intended to connect application components in distributed applications. ITMP uses WebSocket as its default transport and can use other reliable, ordered, bidirectional message transports.
 
 ## 1. Introduction
 
@@ -13,7 +13,7 @@ ITMP is a route-able protocol, with all components can connect to a ITMP Router,
 ITMP provides two messaging patterns: Publish & Subscribe and Remote Procedure Calls.
 Publish & Subscribe (PubSub) is an established messaging pattern where a component, the _Subscriber_, informs the router that it wants to receive information on a topic (i.e., it subscribes to a topic).
 Another component, a _Publisher_, can then publish messages or events to this topic, and the router distributes that events to all Subscribers.
-Remote Procedure Calls (RPCs) rely on the same sort of decoupling that is used by the Publish & Subscribe pattern. A component, the _Callee_, announces to the router that it provides a certain procedure, identified by a procedure name. Other components, _Callers_, can then call the procedure, with the router invoking the procedure on the Callee, receiving the procedure's result, and then forwarding this result back to the Caller. Routed RPCs differ from traditional client-server RPCs in that the router serves as an intermediary between the Caller and the Callee.
+Remote Procedure Calls (RPCs) rely on the same sort of decoupling that is used by the Publish & Subscribe pattern. The router learns which procedures a _Callee_ provides through discovery or configuration (Section 6.3). Other components, _Callers_, can then call the procedure, with the router invoking the procedure on the Callee, receiving the procedure's result, and then forwarding this result back to the Caller. Routed RPCs differ from traditional client-server RPCs in that the router serves as an intermediary between the Caller and the Callee.
 The decoupling in routed RPCs arises from the fact that the Caller is no longer required to have knowledge of the Callee; it merely needs to know the identifier of the procedure it wants to call. There is
 also no longer a need for a direct connection between the caller and the callee, since all traffic is routed. This enables the calling of procedures in components which are not reachable externally (e.g. on a NATted connection) but which can establish an outgoing connection to the ITMP router.
 Combining these two patterns into a single protocol allows it to be used for the entire messaging requirements of an application, thus reducing technology stack complexity, as well as networking overheads. Adding _discovery_ pattern allows both componments know facilities each other.
@@ -22,7 +22,6 @@ Combining these two patterns into a single protocol allows it to be used for the
 
 The PubSub messaging pattern defines three roles: _Subscribers_ and _Publishers_, which communicate via a _Broker_.
 The RPC messaging pattern also defines three roles: _Callers_ and _Callees_, which communicate via a _Dealer_.
-ITMP Connections are established by _Clients_ to a _Router_. Connections can use any transport that is message-based and bi-directional, with WebSocket as the default transport.
 A Router is a component which implements one or both of the Broker and Dealer roles. A Client is a component which implements any or all of the Subscriber, Publisher, Caller, or Callee roles.
 ITMP _Connections_ are established by Clients to a Router. Connections can use any transport which is message-oriented, ordered, reliable and bi-directional, with WebSocket as the default transport.
 ITMP _Sessions_ are established over a ITMP Connection. A ITMP Session is joined to a _Realm_ on a Router. Routing occurs only between ITMP Sessions that have joined the same Realm.
@@ -47,7 +46,7 @@ The definition and documentation of such Router features is outside the scope of
 ### 1.4. Relationship to WebSocket
 
 The WebSocket protocol brings bi-directional real-time connections to the browser. It defines an API at the message level, requiring users who want to use WebSocket connections in their applications to define their own semantics on top of it.
-ITMP uses WebSocket as its default transport binding, and in the future is a registered WebSocket subprotocol.
+ITMP uses WebSocket as its default transport binding. Section 5.3.1 defines the subprotocol identifiers used during the WebSocket handshake.
 
 ## 2. Conformance Requirements
 
@@ -67,7 +66,7 @@ A Realm is a ITMP routing and administrative domain, optionally protected by aut
 A Session is a transient conversation between two Peers attached to a Realm and running over a Transport.
 A Transport connects two ITMP Peers and provides a channel over which ITMP messages for a ITMP Session can flow in both directions.
 ITMP can run over any Transport which is message-based, bidirectional, reliable and ordered.
-The default transport for ITMP is WebSocket [RFC6455], where ITMP is an officially registered [1] subprotocol.
+The default transport for ITMP is WebSocket [RFC6455].
 
 ## 4. Peers and Roles
 
@@ -150,8 +149,7 @@ To avoid resource naming conflicts, the package naming convention from Java is u
 ##### 5.1.1.1. Relaxed/Loose URIs
 
 URI components (the parts between two "."s, the head part up to the first ".", the tail part after the last ".") MUST NOT contain a ".", "#" or whitespace characters and MUST NOT be empty (zero-length strings), except for whole URI that can be an empty string.
-The restriction not to allow "." in component strings is due to the fact that "." is used to separate components, and ITMP associates semantics with resource hierarchies, such as in pattern-based subscriptions. The restriction not to allow empty (zero-length) strings as components is due to the fact that this may be used to denote wildcard components with pattern-based subscriptions and registrations in the Advanced Profile. The character "#" is not allowed since this is reserved for internal use by Brokers.
-As an example, the following regular expression could be used in Python to check URIs according to the above rules:
+Dots separate URI components. The character "#" is reserved for subscription filters (Section 9.2). The following Python expression checks a nonempty URI. The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
 
 ```regexp
 loose URI check disallowing empty URI components
@@ -188,26 +186,24 @@ Following the suggested regular expression will make URI components valid identi
 
 ITMP needs to identify the following ephemeral entities each in the scope noted:
 
-1. Sessions (_global scope_)
-2. Publications (_global scope_)
-3. Subscriptions (_router scope_)
-4. Requests (_session scope_)
+1. Publications (_global scope_)
+2. Subscriptions (_router scope_)
+3. Requests (_session scope_)
 
 These are identified in ITMP using IDs that are integers between (inclusive) *0* and *2^53* (9007199254740992):
 IDs in the _global scope_ MUST be drawn _randomly_ from a _uniform distribution_ over the complete range [0, 2^53]
 IDs in the _router scope_ can be chosen freely by the specific router implementation
-IDs in the _session scope_ SHOULD be incremented by 1 beginning with 1 (for each direction - _Client-to-Router_ and _Router-to-Client_)
+Request IDs MUST be unique among outstanding requests sent in the same direction on the same session. A sender MAY use a counter starting at 1 or choose an unused random ID.
 The reason to choose the specific upper bound is that 2^53 is the largest integer such that this integer and _all_ (positive) smaller integers can be represented exactly in IEEE-754 doubles. Some languages (e.g. JavaScript) use doubles as their sole number type. Most languages do have signed and unsigned 64-bit integer types that both can hold any value from the specified range.
 The following is a complete list of usage of IDs in the three categories for all ITMP messages. For a full definition of these see Section 6.
 
 ##### 5.1.2.1. Global Scope IDs
 
-* "CONNECTED.Session"
-* "PUBLISHED.Publication"
+* "Publication" in the RESULT for PUBLISH
 
 ##### 5.1.2.2. Router Scope IDs
 
-* "SUBSCRIBED.Subscription"
+* "Subscription" in the RESULT for SUBSCRIBE
 
 ##### 5.1.2.3. Session Scope IDs
 
@@ -215,6 +211,7 @@ The following is a complete list of usage of IDs in the three categories for all
 * "SUBSCRIBE.Request"
 * "UNSUBSCRIBE.Request"
 * "CALL.Request"
+* "CONNECT.Request", "DESCRIBE.Request" and "EVENT.Request" (EVENT has no reply)
 
 ### 5.2. Serializations
 
@@ -227,7 +224,7 @@ A message serialization format is assumed that (at least) provides the following
 * "list"
 * "dict" (with string keys)
 
-ITMP _itself_ only uses the above types, e.g. it does not use the JSON data types "number" (non-integer) and "null". The _application payloads_ transmitted by ITMP (e.g. in call arguments or event payloads) may use other types a concrete serialization format supports.
+ITMP also uses `null` in the Arguments field of CALL to signal streamed input (Section 10.2). Application payloads may use other types supported by the negotiated serialization.
 There is no required serialization or set of serializations for ITMP implementations (but each implementation MUST, of course, implement at least one serialization format). Routers SHOULD implement more than one serialization format, enabling components using different kinds of serializations to connect to each other.
 ITMP defines two bindings for message serialization:
 
@@ -239,7 +236,7 @@ Other bindings for serialization may be defined in future ITMP versions.
 #### 5.2.1. JSON
 
 With JSON serialization, each ITMP message is serialized according to the JSON specification as described in RFC4627.
-Further, binary data follows a convention for conversion to JSON strings. For details see the Appendix.
+Section 8.1 defines the Base64 representation of packed binary values in JSON.
 
 #### 5.2.2. CBOR
 
@@ -251,6 +248,7 @@ ITMP assumes a transport with the following characteristics:
 
 1. message-based
 2. bidirectional (full-duplex)
+3. reliable and ordered
 
 There is no required transport or set of transports for ITMP implementations (but each implementation MUST, of course, implement at least one transport). Routers SHOULD implement more than one transport, enabling components using different kinds of transports to connect in an application.
 
@@ -276,12 +274,13 @@ The diagram below illustrates the full transport connection and session lifecycl
 
 ## 6. Messages
 
-All ITMP messages are a "list" with a first element "MessageType" followed by one or more message type specific elements:
+An ITMP message body is a list starting with an integer "MessageType". A routed message may have an address prefix before the body (Section 6.3).
 [MessageType:integer, ... one or more message type specific elements ...]
 
 The notation "Element:type" denotes a message element named "Element" of type "type", where "type" is one of
 
 * "uri": a string URI as defined in Section 5.1.1
+* "filter": a topic filter string as defined in Section 9.2. The notation "id|filter" accepts either an integer subscription ID or a filter string.
 * "id": an integer ID as defined in Section 5.1.2
 * "integer": a non-negative integer
 * "string": a Unicode string, including the empty string
@@ -294,7 +293,7 @@ The notation "Element:type" denotes a message element named "Element" of type "t
 A "SUBSCRIBE" message has the following format
 
 ```itmp
-[SUBSCRIBE, Request:id, Topic:uri, Options:dict]
+[SUBSCRIBE, Request:id, Topic:filter, Options:dict]
 ```
 
 Here is an example message conforming to the above format
@@ -309,20 +308,24 @@ Some ITMP messages contain "Options:dict" elements. This allows for future exten
 
 ### 6.2. Polymorphism
 
-For a given "MessageType" the expected types are uniquely defined except the arguments. Hence there are polymorphic messages in ITMP.
+Message schemas specify the accepted field types. UNSUBSCRIBE accepts an ID or filter string. The request being answered determines the payload type of RESULT.
 
 ### 6.3. Routing
 
-If node needs to send message hrough router it add address fileds before command field. Router should test type of first message element and if it is byte or text strings should iterpret it as destination address and if second filed also string it is source address.
+A routed message may begin with a destination address and then an optional source address, followed by the integer message type. Addresses are text strings, or byte strings in CBOR, scoped to the Realm. A Router resolves the destination within that Realm and binds the source to the sending peer.
+
+For an unaddressed CALL, the Dealer resolves the URI within the Caller's Realm. Known event topics follow the polling rules in Section 10.2.1. For procedures, the Dealer may use a configured URI-to-Callee binding or discover procedures by sending DESCRIBE with the empty URI to a Callee and indexing the names in its RESULT (Section 8.1). An unknown URI returns 404. Multiple matching Callees without a configured selection return 409. Bindings learned from a session expire when that session closes.
+
+When forwarding a CALL, the Dealer selects an unused request ID on the Callee's session and records both (session, request ID) pairs. It translates ARGUMENTS and CANCEL on the way to the Callee, and PROGRESS, RESULT and ERROR on the way back to the Caller. The forwarded ID stays reserved until the final RESULT or ERROR, or until the Callee's session closes. If the Caller disconnects first, the Dealer discards subsequent replies. If the Callee disconnects first, the Dealer returns ERROR 410 to the Caller.
 
 ### 6.4. Message Definitions
 
 ITMP defines the following messages that are explained in detail in the following sections.
-All messages are mandatory per role, i.e. in an implementation that only provides a Client with the role of Publisher MUST additionally implement sending "PUBLISH" and receiving "PUBLISHED" and "ERROR" messages.
+Messages are mandatory for the roles that use them. PUBLISHED, SUBSCRIBED and UNSUBSCRIBED are names for successful RESULT replies (type 9) to PUBLISH, SUBSCRIBE and UNSUBSCRIBE respectively.
 
 #### 6.4.1. Session Lifecycle
 
-ITMP not always uses sessions and in some implementation based on datagram transport can work in trusted environment without using sessions
+The default mode uses CONNECT, CONNECTED and DISCONNECT. On a trusted datagram endpoint, peers MAY omit all three only if both are configured in advance for sessionless operation and the same Realm. The endpoint binding supplies the peer identity, lifetime and reliable, ordered delivery required in Section 3. Request IDs and subscriptions are scoped to that binding and are cleared when it is retired.
 
 ##### 6.4.1.1. CONNECT
 
@@ -332,9 +335,7 @@ Sent by a Client to initiate opening of a ITMP session to a Server.
 [CONNECT, Request:id, peer_identifier:string, Options:dict]
 ```
 
-in trusted environment CONNECT can be omitted, then client by default connected without extended features, mostly it is important to small mobile nodes without persistent connection
-
-`Connection` is a random number and can be used to distinguish separate connection attempts and to transmit initial seed to generate session key for securing connection
+The Client chooses the request ID for this connection attempt.
 
 ##### 6.4.1.2. CONNECTED
 
@@ -344,11 +345,11 @@ Sent by a Server to accept a Client. The ITMP session is now open.
 [CONNECTED, CONNECT.Request:id, peer_identifier:string, Options:dict]
 ```
 
-Session is a random number and can be used to distinguish separate connection attempts and to transmit initial seed to generate session key for securing connection
+CONNECTED echoes the request ID from CONNECT.
 
 ##### 6.4.1.4. DISCONNECT
 
-Sent by a Peer to close a previously opened ITMP session. Must be echo'ed by the receiving Peer.
+Sent by a Peer to close an open session. A Peer receiving DISCONNECT sends one DISCONNECT reply unless it has already sent DISCONNECT.
 
 ```itmp
 [DISCONNECT, Code:integer, Reason:string, Options:dict]
@@ -380,7 +381,7 @@ Sent by a Publisher to a Subscriber/Broker to publish an event without acknowled
 [EVENT, Request:id, Topic:uri, Arguments, Options:dict]
 ```
 
-An event is dispatched to a Subscriber for a given "Subscription:id" only once. On the other hand, a Subscriber that holds subscriptions with different "Subscription:id"s that all match a given event will receive the event on each matching subscription.
+For each accepted publication, the Broker evaluates each matching subscription once and applies its delivery options independently (Section 9.3.1). When more than one subscription of the same Subscriber matches, the Broker includes the corresponding ID in `EVENT.Options.subscription` on each delivered copy.
 
 ##### 6.4.2.1. PUBLISH
 
@@ -393,7 +394,7 @@ Sent by a Publisher to a Subscriber/Broker to publish an event with acknowledge 
 Acknowledge sent by a Broker to a Publisher for acknowledged publications.
 
 ```itmp
-[RESULT, Request:id, Options:dict]
+[RESULT, PUBLISH.Request:id, Publication:id, Options:dict]
 ```
 
 ##### 6.4.2.3. SUBSCRIBE
@@ -401,13 +402,13 @@ Acknowledge sent by a Broker to a Publisher for acknowledged publications.
 Subscribe request sent by a Subscriber to a Broker to subscribe to a topic.
 
 ```itmp
-[SUBSCRIBE, Request:id, Topic:uri, Options:dict]
+[SUBSCRIBE, Request:id, Topic:filter, Options:dict]
 ```
 
 Subscribe request was accepted.
 
 ```itmp
-[RESULT, Request:id, Options:dict]
+[RESULT, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 ```
 
 ##### 6.4.2.5. UNSUBSCRIBE
@@ -415,7 +416,7 @@ Subscribe request was accepted.
 Unsubscribe request sent by a Subscriber to a Broker to unsubscribe a subscription.
 
 ```itmp
-[UNSUBSCRIBE, Request:id, Topic:uri, Options:dict]
+[UNSUBSCRIBE, Request:id, Subscription:id|filter, Options:dict]
 ```
 
 Acknowledge sent by a Broker to a Subscriber to acknowledge a unsubscription.
@@ -439,7 +440,7 @@ Call as originally issued by the Caller.
 Provide additional arguments to the call to Callee during call execution.
 
 ```itmp
-[ARGUMENTS, CALL.Request:id, Arguments, Options:dict]
+[ARGUMENTS, CALL.Request:id, Sequence:integer, Arguments, Options:dict]
 ```
 
 ##### 6.4.3.2. PROGRESS
@@ -447,7 +448,7 @@ Provide additional arguments to the call to Callee during call execution.
 Result of a call progress returned to Caller during call execution.
 
 ```itmp
-[PROGRESS, CALL.Request:id, Result, Options:dict]
+[PROGRESS, CALL.Request:id, Sequence:integer, Result, Options:dict]
 ```
 
 ##### 6.4.3.2. CANCEL
@@ -491,15 +492,15 @@ Result of a call as returned to Caller if the error occur during call execution.
 | | __RPC__
 | 8 | [CALL, Request:id, Procedure:uri, Arguments, Options:dict] | call
 |  | __RPC Extended__
-| 10 | [ARGUMENTS, CALL.Request:id, ARGUMENTS.Sequuence:integer, Arguments, Options:dict] | additional arguments for call
-| 11 | [PROGRESS, CALL.Request:id, PROGRESS.Sequuence:integer, Result, Options:dict] | call in progress
+| 10 | [ARGUMENTS, CALL.Request:id, Sequence:integer, Arguments, Options:dict] | additional arguments for call
+| 11 | [PROGRESS, CALL.Request:id, Sequence:integer, Result, Options:dict] | call in progress
 | 12 | [CANCEL, CALL.Request:id, Options:dict] | call cancel
 | | __publish__
 | 13 | [EVENT, Request:id, Topic:uri, Arguments, Options:dict] | event
 | 14 | [PUBLISH, Request:id, Topic:uri, Arguments, Options:dict] | event with acknowledge awaiting
 | | __subscribe__
-| 16 | [SUBSCRIBE, Request:id, Topic:uri, Options:dict] | subscribe
-| 18 | [UNSUBSCRIBE, Request:id, Topic:uri, Options:dict]
+| 16 | [SUBSCRIBE, Request:id, Topic:filter, Options:dict] | subscribe
+| 18 | [UNSUBSCRIBE, Request:id, Subscription:id\|filter, Options:dict] | unsubscribe
 
 ### 6.6. Extension Messages
 
@@ -507,7 +508,7 @@ ITMP uses type codes from the core range [0, 18]. Implementations MAY define and
 
 ### 6.7. Empty Options
 
-Implementations SHOULD avoid sending empty "Options" dicts.
+A trailing Options dictionary is optional. Receivers MUST accept either an omitted dictionary or an empty one. Senders SHOULD omit empty Options.
 E.g. a "CALL" message
 
 ```itmp
@@ -559,10 +560,10 @@ After the underlying transport has been established, the opening of a ITMP sessi
 
 where
 
-"Options" is a dictionary that allows to provide additional opening information (see below).
-The "CONNECT" message MUST be the very first message sent by the Client after the transport has been established.
+"Options" is a dictionary of opening parameters. `Options.realm` is an optional URI string selecting the Realm. Omitting it or sending the empty string selects the default Realm.
+In session mode, CONNECT MUST be the first ITMP message the Client sends when opening each session. Only the preconfigured sessionless binding in Section 6.4.1 omits this exchange.
 In the ITMP Basic Profile without session authentication the Router will reply with a "CONNECTED" or "ERROR" message.
-A ITMP session starts its lifetime when the Router has sent a "CONNECTED" message to the Client, and ends when the underlying transport closes or when the session is closed explicitly by either peer sending the "DISCONNECT" message (see below).
+A session opens when the Router sends CONNECTED and ends on transport loss or completion of the DISCONNECT exchange (Section 7.2).
 
 It is a protocol error to receive a second "CONNECT" message during the lifetime of the session and the Peer must fail the session if that happens.
 
@@ -583,7 +584,7 @@ This MUST be empty for ITMP Basic Profile implementations, and MUST be used by i
 _Example: A Client that implements the Publisher and Subscriber roles of the ITMP Basic Profile._
 
 ```json
-[0, "some", {"roles": {"publisher": {},"subscriber": {}}}]
+[0, 1, "some", {"roles": {"publisher": {},"subscriber": {}}}]
 ```
 
 #### 7.1.2. CONNECTED
@@ -597,8 +598,8 @@ A Router completes the opening of a ITMP session by sending a "CONNECTED" reply 
 
 where
 "Options" is a dictionary that allows to provide additional information regarding the open session (see below).
-In the ITMP Basic Profile without session authentication, a "CONNECTED" message MUST be the first message sent by the Router, directly in response to a "CONNECT" message received from the Client. Extensions in the Advanced Profile MAY include intermediate steps and messages for authentication.
-Note. The behavior if a requested "Realm" does not presently exist is router-specific. A router may e.g. automatically create the realm, or deny the establishment of the session with a "ABORT" reply message.
+In the Basic Profile without session authentication, the Router's first message MUST be CONNECTED on success or ERROR on refusal, echoing the CONNECT request ID. Extensions in the Advanced Profile MAY include intermediate steps for authentication.
+A Router MAY create a requested Realm. If the Realm is unavailable, the Router returns ERROR 404 and the session does not open.
 
 ##### 7.1.2.1. Router: Role and Feature Announcement
 
@@ -618,7 +619,7 @@ The "\<role\>:dict" is a dictionary describing features supported by the peer fo
 _Example: A Router implementing the Broker role of the ITMP Basic Profile._
 
 ```json
-[2, 9129137332, "server", {"roles": {"broker": {}}}]
+[1, 1, "server", {"roles": {"broker": {}}}]
 ```
 
 ### 7.2. Session Closing
@@ -631,32 +632,32 @@ A ITMP session starts its lifetime with the Router sending a "CONNECTED" message
 
 where
 
-"Code" MUST be an integer code of error.
+"Code" is an integer closing reason from Section 11.
 
 "Options" MUST be a dictionary that allows to provide additional, optional closing information (see below).
 
 _Example_. One Peer initiates closing
 
 ```json
-[6, 503, "The host is shutting down now."]
+[4, 513, "The host is shutting down now."]
 ```
 
 and the other peer replies
 
 ```json
-[6, 200, "connection closed"]
+[4, 202, "connection closed"]
 ```
 
 _Example_. One Peer initiates closing
 
 ```json
-[6, 304, " close realm"]
+[4, 514, "close realm"]
 ```
 
 and the other peer replies
 
 ```json
-[6, 200, "connection closed"]
+[4, 202, "connection closed"]
 ```
 
 ## 8. Agent Identification
@@ -673,7 +674,7 @@ CONNECTED.Options.agent:string
 _Example: A Client "CONNECT" message._
 
 ```json
-[1, "some", {
+[0, 1, "some", {
   "agent": "itmpJS-0.1.14",
   "roles": {"subscriber": {},"publisher": {}}
 }]
@@ -682,7 +683,7 @@ _Example: A Client "CONNECT" message._
 _Example: A Router "CONNECTED" message._
 
 ```json
-[2, 9129137332, "server", {
+[1, 1, "server", {
   "agent": "itmp.io-0.1.11",
   "roles": {"broker": {}}
 }]
@@ -690,17 +691,19 @@ _Example: A Router "CONNECTED" message._
 
 ### 8.1 Node description
 
+A root DESCRIBE (`""`) returns a list containing the node descriptor followed by its member names. A procedure name ends in `&` and an event name ends in `!`. A DESCRIBE for the name without the suffix returns its full descriptor.
+
 ```itmp
-<field description> ::= <name><description><signature>
+<field description> ::= <name> [<description>] <signature>
 <name> ::= string
 <signature> ::= <interface> | <func> | <event>
-<interface> ::= ':' [ <name> [ , <name> ] ]
-<func> ::= '&' [<description>] ‘(‘ <argument type> ’)’ <return type>
+<interface> ::= ':' [ <name> { ',' <name> } ]
+<func> ::= '&' [<description>] '(' [<argument type>] ')' [ [':'] <return type> ]
 <event> ::= '!' [<description>]<type>
 <return type> ::= <type>
 <argument type> ::= <type>
-<type> ::= <simple type> | '['<type list>']'  | '<'<type list>'>' | '{' <name> [ '?' ] : <type> [ , <prop name> : <type> ] '}'
-<type list> ::= <simple type> [, <simple type>]
+<type> ::= <simple type> | '['<type list>']' | '<'<type list>'>' | '{' <name> [ '?' ] ':' <type> { ',' <name> [ '?' ] ':' <type> } '}'
+<type list> ::= <simple type> { ',' <simple type> }
 <simple type> ::= <type name> [<description>]
 <description>::='`'[<name>] [<version>] [<UniqueId>] [<units>] [<variants>] [<manufacturer>] [<comments>]'`'
 <version>::=’%’ string
@@ -709,7 +712,7 @@ _Example: A Router "CONNECTED" message._
 <variants> ::= '<' <value> [ , <value> ] '>' | '[' <minimum> '..' <maximum> ']'
 <manufacturer> ::= '@' string
 <comments> ::= '/' string
-<type char> ::= n | num | number | i | int | s | str | string | b | bool | f | float | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | d64
+<type name> ::= n | num | number | i | int | integer | s | str | string | b | bool | f | float | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | d64
 ```
 
 simple type JSON and CBOR encoded inside array and map denoted by '[]' and '{}'
@@ -720,7 +723,7 @@ simple type JSON and CBOR encoded inside array and map denoted by '[]' and '{}'
 * s,str,string - UTF-8 string
 * b, bool - boolean value
 
-fixed types JSON BASE64 string or CBOR byte array encoded as sequence (for small controllers without complex encoders) denoted by '<>'
+Angle brackets (`<...>`) denote a sequence of fixed-width values packed in declaration order, with no padding. Multi-byte values use little-endian byte order. Signed integers use two's complement and floating-point values use the IEEE 754 formats listed below.
 
 * u8 - 8-bit unsigned integer (byte)
 * i8 - 8-bit signed integer
@@ -733,7 +736,7 @@ fixed types JSON BASE64 string or CBOR byte array encoded as sequence (for small
 * f32 - single-precision floating point (IEEE 754)
 * d64 - double-precision floating point (IEEE 754)
 
-any sequence of primitive typed values encoded as byte array or base64 encoded string for json
+CBOR carries the packed bytes in a byte string. JSON carries the same bytes in a standard padded Base64 string. For example, a single `u16` with value 1 has bytes `01 00` and JSON representation `"AQA="`.
 
 _Example_
 
@@ -742,7 +745,7 @@ go & `set pwm fow wheels drivers`( <i16`left pwm[-1280..1280]`,i16`right pwm[-12
 
 to & `set taget position` (<i32`left target pos$ticks`, i32`right target pos$ticks`, i32`max speed$ticks per sec`,i32`acceleration$ticks per sec per sec`>) <i32`left position`,i32`right position`,i32`time stamp$us`,i32`echolocator distance$mm`>
 
-sp &`set movig speed` (<i32`left speed$ticks per sec`,i32`right speed$ticks per sec`, i32`acceleration$ticks per sec per sec`>) : <i32`left position`,i32`right position,i32`time stamp$us`, i32`echolocator distance$mm`>
+sp &`set movig speed` (<i32`left speed$ticks per sec`,i32`right speed$ticks per sec`, i32`acceleration$ticks per sec per sec`>) : <i32`left position`,i32`right position`,i32`time stamp$us`, i32`echolocator distance$mm`>
 
 set &`set servos position` (<u16`srvo1$us[1000..2000]`,u16`servo2$us[1000..2000]`>)
 
@@ -751,26 +754,26 @@ stat & () <u16`supplyvoltage`,u8`global status`>
 
 ## 9. Publish and Subscribe
 
-All of the following features for Publish & Subscribe are mandatory for ITMP Basic Profile implementations supporting the respective roles, i.e. _Publisher_, _Subscriber_.
+Publish & Subscribe messages are mandatory for the respective roles. The subscription delivery options in Section 9.3.1 are optional.
 
 ### 9.1. Topics
 
-A topic is a UTF-8 string, which is used by the broker to filter messages for each connected client. A topic consists of one or more topic levels. Each topic level is separated by a dot (topic level separator).
+A topic is a nonempty, case-sensitive URI (Section 5.1.1) consisting of one or more nonempty levels separated by dots. A topic name MUST NOT contain whitespace, `+` or `#`.
 
 In comparison to a message queue a topic is very lightweight. There is no need for a client to create the desired topic before publishing or subscribing to it, because a broker accepts each valid topic without any prior initialization.
 
 Here are a few example topics:
 
     myhome.groundfloor.livingroom.temperature
-    USA.California.San Francisco.Silicon Valley
+    USA.California.San_Francisco.Silicon_Valley
     5ff4a2ce-e485-40f4-826c-b1a5d81be9b6.status
     Germany.Bavaria.car.2382340923453.latitude
 
-Noticeable is that each topic must have at least 1 character to be valid and it can also contain spaces. Also a topic is case-sensitive, which makes myhome.temperature and MyHome.Temperature two individual topics. Additionally the dot alone is a valid topic, too.
+`myhome.temperature` and `MyHome.Temperature` are distinct topics.
 
 ### 9.2. Wildcards
 
-When a client subscribes to a topic it can use the exact topic the message was published to or it can subscribe to more topics at once by using wildcards. A wildcard can only be used when subscribing to topics and is not permitted when publishing a message. In the following we will look at the two different kinds one by one: single level and multi level wildcards.
+A subscription filter is a nonempty, dot-separated string. Each level MUST be a literal topic level from Section 9.1, a single `+`, or a single `#` in the last position. A filter without wildcards selects the exact topic name.
 
 __Single Level: +__
 
@@ -788,7 +791,7 @@ Any topic matches to a topic including the single level wildcard if it contains 
 
 __Multi Level: #__
 
-While the single level wildcard only covers one topic level, the multi level wildcard covers an arbitrary number of topic levels. In order to determine the matching topics it is required that the multi level wildcard is always the last character in the topic and it is preceded by a dot.
+The final `#` matches zero or more levels. For example, `myhome.groundfloor.#` matches both `myhome.groundfloor` and its descendants. The filter `#` matches every topic in the Realm visible to the Subscriber.
 
 `myhome.groundfloor.#`
 
@@ -800,20 +803,7 @@ While the single level wildcard only covers one topic level, the multi level wil
 -  myhome.firstfloor.kitchen.temperature
 ```
 
-A client subscribing to a topic with a multi level wildcard is receiving all messages, which start with the pattern before the wildcard character, no matter how long or deep the topics will get. If you only specify the multilevel wildcard as a topic (#), it means that you will get every message sent over the broker. If you expect high throughput this is an anti pattern.
-
-#### When topic-based wildcards are not wild
-
-The wildcard characters '+' and '#' have no special meaning when they are mixed with other characters (including themselves) in a topic level.
-
-For ITMP topics, consider the following examples:
-
-    level0.level1.+.level4/#
-    level0.level1.#.level4.level+
-
-In the first example, the characters '+' and '#' are treated as a wildcards and are therefore not valid in a topic string that is to be published to, but is valid in a subscription.
-
-In the second example, the character '+' is not the only character in a topic level. The character '#' is not the last character in the topic string. Therefore the topic string cannot be published or subscribed to.
+For example, `level0.level1.+.level4.#` is a valid filter. An embedded wildcard such as `level+` or a non-final `#` makes a filter invalid.
 
 The following table provides examples of topic strings, and shows whether these strings are valid for ITMP publish/subscribe.
 
@@ -821,9 +811,9 @@ Topic string 	| ITMP subscribe |	ITMP publish
 -------------|-------------|---------------
 \# |    Yes |    No
 \+ |    Yes |    No
-.# |	Yes |	No
-.+ |	Yes |	No
-### |	No |	No
+.# |	No |	No
+.+ |	No |	No
+`###` |	No |	No
 ++ |	No |	No
 #.# |	No |	No
 +.+ |	Yes |	No
@@ -845,19 +835,11 @@ topic.+.+ |	Yes |	No
 +.topic |	Yes |	No
 .#topic |	No |	No
 .+topic |	No |	No
-. |	Yes |	Yes
+. |	No |	No
 topic.#.topic |	No |	No
 top+ic |	No |	No
 
 #### 9.2.1 Best practices
-
-##### Don’t use a leading dot
-
-It is allowed to use a leading dot in ITMP, for example .myhome.groundfloor.livingroom. But that introduces a unnecessary topic level with a zero character at the front. That should be avoided, because it doesn’t provide any benefit and often leads to confusion.
-
-##### Don’t use spaces in a topic
-
-A space is the natural enemy of each programmer, they often make it much harder to read and debug topics, when things are not going the way, they should be. So similar to the first one, only because something is allowed doesn’t mean it should be used. UTF-8 knows many different white space types, it’s pretty obvious that such uncommon characters should be avoided.
 
 ##### Keep the topic short and concise
 
@@ -893,25 +875,25 @@ The message flow between Clients implementing the role of Subscriber and Routers
 4. "ERROR"
 
 A Subscriber may subscribe to zero, one or more topics, and a Publisher publishes to topics without knowledge of subscribers.
-Upon subscribing to a topic via the "SUBSCRIBE" message, a Subscriber will receive any future events published to the respective topic by Publishers, and will receive those events asynchronously.
+After the Broker accepts SUBSCRIBE, the Subscriber receives matching future events asynchronously, subject to the accepted delivery options.
 A subscription lasts for the duration of a session, unless a Subscriber opts out from a previously established subscription via the "UNSUBSCRIBE" message.
-A Subscriber may have more than one event handler attached to the same subscription. This can be implemented in different ways: a) a Subscriber can recognize itself that it is already subscribed and just attach another handler to the subscription for incoming events, b) or it can send a new "SUBSCRIBE" message to broker (as it would be first) and upon receiving a "SUBSCRIBED.Subscription:id" it already knows about, attach the handler to the existing subscription
+A Subscriber may attach several local handlers to one subscription.
 
 #### 9.3.1. SUBSCRIBE
 
 A Subscriber communicates its interest in a topic to a Broker by sending a "SUBSCRIBE" message:
 
 ```itmp
-[SUBSCRIBE, Request:id, Topic:uri, Options:dict]
+[SUBSCRIBE, Request:id, Topic:filter, Options:dict]
 ```
 
 where
 
-"Request" MUST be a random, ephemeral ID chosen by the Subscriber and used to correlate the Broker's response with the request.
+"Request" is the Subscriber's request ID (Section 5.1.2).
 
-"Options" MUST be a dictionary that allows to provide additional subscription request Options in a extensible way. This is described further below.
+"Options" is an optional dictionary. Omitting it or sending `{}` requests every matching event as it arrives.
 
-"Topic" is the topic the Subscriber wants to subscribe to and MUST be an URI.
+"Topic" MUST be a subscription filter as defined in Section 9.2.
 
 _Example_
 
@@ -919,12 +901,10 @@ _Example_
 [16, 713845233, "com.myapp.mytopic1", {}]
 ```
 
-A Broker, receiving a "SUBSCRIBE" message, can fullfill or reject the subscription, so it answers with "SUBSCRIBED" or "ERROR" messages.
-
-If the Broker is able to fulfill and allow the subscription, it answers by sending a "SUBSCRIBED" message to the Subscriber
+The Broker returns RESULT on success or ERROR on rejection. A successful reply has the following form.
 
 ```itmp
-[RESULT, SUBSCRIBE.Request:id, Subscription:id]
+[RESULT, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 ```
 
 where
@@ -939,8 +919,34 @@ _Example_
 [9, 713845233, 5233]
 ```
 
-Note. The "Subscription" ID chosen by the broker need not be unique to the subscription of a single Subscriber, but may be assigned to the "Topic", or the combination of the "Topic" and some or all "Options", such as the topic pattern matching method to be used. Then this ID may be sent to all Subscribers for the "Topic" or "Topic" / "Options" combination. This allows the Broker to serialize an event to be delivered only once for all actual receivers of the event.
-In case of receiving a "SUBSCRIBE" message from the same Subscriber and to already subscribed topic, Broker should answer with "SUBSCRIBED" message, containing the existing "Subscription:id".
+A repeated SUBSCRIBE from the same session for the same filter and effective options MUST return the existing subscription ID and preserve its delivery state. Different filters or effective options receive distinct IDs within that session. An ID may be shared across sessions. Each Subscriber has its own delivery state.
+
+##### Optional delivery controls
+
+| SUBSCRIBE option | Type and default | Delivery rule |
+| --- | --- | --- |
+| `min_interval_ms` | Non-negative integer, default `0` | Minimum time in milliseconds between two EVENT sends for the same subscription and concrete topic. Zero allows immediate delivery. |
+| `changes_only` | Boolean, default `false` | Send the first matching payload and subsequently send only changes from the last payload delivered for that topic. |
+
+The Broker, or the Publisher accepting SUBSCRIBE on a direct link, sends the first matching event for each concrete topic as soon as it arrives after the subscription RESULT. It measures the interval from its last send on a monotonic clock. An event arriving after the interval is eligible immediately. During the interval the sender keeps only the newest pending event for that topic. At expiry it sends the pending event unless `changes_only` suppresses it. An idle topic produces no events. A wildcard subscription keeps independent intervals for its matching topics.
+
+When both options apply, compare the newest payload with the last delivered payload at send time. A suppressed event leaves the time of the last send unchanged. Compare decoded Arguments recursively by value and type, with numbers compared by value, lists in order and dictionaries independent of key order. Omitted Arguments are equivalent to an empty list. Event IDs and Options are excluded from the comparison.
+
+The Broker MUST echo each requested delivery option it applies, with its exact value, in the trailing Options of RESULT. Unsupported options are ignored and omitted from the reply under Section 6.1. An absent echo gives the Subscriber no guarantee for that option. For a supported option the Broker returns ERROR 420 for a wrong type, 400 for a negative interval, or 406 if it cannot honor an otherwise valid value. On error it leaves existing subscriptions unchanged.
+
+For an interval of `N > 0` milliseconds the rate limit is `1000 / N` events per second per topic. In this example the Subscriber requests at most two temperature updates per second and suppresses unchanged readings.
+
+```json
+[16, 41, "sensor.temperature", {"min_interval_ms": 500, "changes_only": true}]
+```
+
+The Broker accepts both options and assigns subscription ID 5233.
+
+```json
+[9, 41, 5233, {"min_interval_ms": 500, "changes_only": true}]
+```
+
+If readings 20, 21 and 22 arrive at 0, 100 and 300 ms, the Broker sends 20 at 0 ms and 22 at 500 ms. A subsequent reading of 22 is suppressed.
 
 When the request for subscription cannot be fulfilled by the Broker, the Broker sends back an "ERROR" message to the Subscriber
 
@@ -967,14 +973,14 @@ _Example_
 When a Subscriber is no longer interested in receiving events for a subscription it sends an "UNSUBSCRIBE" message
 
 ```itmp
-[UNSUBSCRIBE, Request:id, Topic:uri, Options:dict]
+[UNSUBSCRIBE, Request:id, Subscription:id|filter, Options:dict]
 ```
 
 where
 
-"Request" MUST be a random, ephemeral ID chosen by the Subscriber and used to correlate the Broker's response with the request.
+"Request" is the Subscriber's request ID (Section 5.1.2).
 
-"SUBSCRIBED.Subscription" MUST be the ID for the subscription to unsubscribe from, originally handed out by the Broker to the Subscriber.
+"Subscription" is the ID returned by SUBSCRIBE, or the exact filter string originally submitted. For example, `[18, 42, 5233]` removes the subscription in Section 9.3.1. The Broker looks only at the requesting session. A filter identifying multiple subscriptions returns ERROR 409 and removes none. An unknown ID or filter returns ERROR 404.
 
 _Example_
 
@@ -982,10 +988,10 @@ _Example_
 [18, 85346237, "com.myapp.mytopic1"]
 ```
 
-Upon successful unsubscription, the Broker sends an "UNSUBSCRIBED" message to the Subscriber
+On success, the Broker discards the subscription's pending events and delivery state before sending RESULT. It MUST NOT send further events for that subscription after the reply.
 
 ```itmp
-[RESULT, UNSUBSCRIBE.Request:id]
+[RESULT, UNSUBSCRIBE.Request:id, Options:dict]
 ```
 
 where
@@ -1037,7 +1043,7 @@ When a Publisher requests to publish an event to some topic, it sends a "EVENT" 
 
 where
 
-"Request" is a random, ephemeral ID chosen by the Publisher and used to correlate the Broker's response with the request.
+"Request" is an ephemeral ID chosen by the Publisher. An EVENT has no reply.
 
 "Topic" is the topic published to.
 
@@ -1071,7 +1077,7 @@ Use Event when …
 
 * You have a complete or almost stable connection between sender and receiver. A classic use case is when connecting a test client or a front end application to a MQTT broker over a wired connection.
 * You don’t care if one or more messages are lost once a while. That is sometimes the case if the data is not that important or will be send at short intervals, where it is okay that messages might get lost.
-* You don’t need any message queuing. Messages are only queued for disconnected clients if they have subscribed for publishable topics.
+* You can tolerate losing events between sessions. EVENT provides no offline queue or replay.
 
 #### 9.4.1. PUBLISH
 
@@ -1083,7 +1089,7 @@ When a Publisher requests to publish an event to some topic, it sends a "PUBLISH
 
 where
 
-"Request" is a random, ephemeral ID chosen by the Publisher and used to correlate the Broker's response with the request.
+"Request" is the Publisher's request ID (Section 5.1.2).
 
 "Topic" is the topic published to.
 
@@ -1091,8 +1097,7 @@ where
 
 "Options" is a dictionary that allows to provide additional publication request details in an extensible way. This is described further below.
 
-If the Broker is able to fulfill and allowing the publication, the Broker will send the event to all current Subscribers of the topic of the published event.
-Publications are acknowledged, and the Broker will respond, depends the publication was successful indeed or not.
+If the Broker accepts a publication, it routes the event to matching current subscriptions according to their delivery options and returns RESULT to the Publisher. If it rejects the publication, it returns ERROR.
 
 _Example_
 
@@ -1114,14 +1119,12 @@ _Example_
 
 ##### Best Practice
 
-Use Publish when …
-
-* It is critical to your application to receive all messages exactly once. This is often the case if a duplicate delivery would do harm to application users or subscribing clients. You should be aware of the overhead and that it takes a bit longer to complete the publish flow.
+Use PUBLISH when the Publisher needs confirmation that the Broker accepted the publication. Receipt by a Subscriber is unconfirmed. If the connection closes before RESULT arrives, the outcome is unknown and retrying may deliver a duplicate. Applications requiring deduplication can carry a stable event ID in the payload and reuse it on retry.
 
 If the Broker is able to fulfill and allowing the publication of PUBLISH message, the Broker replies by sending a "PUBLISHED" message to the Publisher:
 
 ```itmp
-[RESULT, PUBLISH.Request:id, Publication:id]
+[RESULT, PUBLISH.Request:id, Publication:id, Options:dict]
 ```
 
 where
@@ -1183,14 +1186,14 @@ When a Caller wishes to call a remote procedure, it sends a "CALL" message to a 
 
 where
 
-"Request" is a random, ephemeral ID chosen by the Caller and used to correlate the Dealer's response with the request.
+"Request" is the Caller's request ID (Section 5.1.2).
 
 "Options" is a dictionary that allows to provide additional call request details in an extensible way. This is described further below.
 
 "Procedure" is the URI of the procedure to be called.
-if uri denote event topic, CALL make polling for event and can be used for get an event without subscribing,in such a way RESULT bring Event if so and ERROR will return if no message.
+A CALL to a known event topic polls its latest available event. It returns the event Arguments in RESULT, or ERROR 306 if no event is available. Polling does not consume the event or create a subscription. Retention is optional.
 
-"Arguments" is a list of positional call arguments (each of arbitrary type) or dictionary of keyword call arguments. The Arguments may be empty or omitted.The Arguments can npt be null because it mark following arguments message present.
+"Arguments" is a list of positional arguments or a dictionary of keyword arguments, and may be empty or omitted. An explicit `null` signals that ARGUMENTS messages will supply the input.
 
 _Example_
 
@@ -1258,7 +1261,7 @@ _Example_
 
 #### 10.2.3. ARGUMENTS
 
-If the Caller shold send a lot of arguments or produse the arguments for long time or the arguments is too big to send it as single message, it send several "ARGUMENTS" message to the Dealer after the CALL message:
+To stream input, the Caller sends CALL with null Arguments followed by ARGUMENTS messages. Sequence numbers start at zero and increase by one for each chunk. An ARGUMENTS message containing only the request ID and next sequence number ends the input.
 
 ```itmp
 [CALL, Request:id, Procedure:uri, null, Options:dict]
@@ -1278,7 +1281,7 @@ where
 
 _Example_
 
-```json
+```text
 ->[8, 6131533,"fill",null]
 ->[10, 6131533,0,[5]]
 ->[10, 6131533,1,[25]]
@@ -1289,8 +1292,8 @@ _Example_
 
 _Example_
 
-```json
-->[8, 6131533, "add user", null]
+```text
+->[8, 6131533, "add_user", null]
 ->[10, 6131533, 0, {"userid": 123}]
 ->[10, 6131533, 1, {"karma": 10}]
 ->[10, 6131533, 2, {"level": 3}]
@@ -1300,7 +1303,7 @@ _Example_
 
 #### 10.2.3. PROGRESS
 
-If the Callee produse the result for long time or part by part or the result is too big to send it as single message, it answers by sending several "PROGRESS" message to the Dealer before the RESULT message sent:
+The Callee may send intermediate results in PROGRESS messages before the final RESULT or ERROR. PROGRESS has its own sequence starting at zero and increasing by one per message.
 
 ```itmp
 [PROGRESS, CALL.Request:id, 0, Arguments, Options:dict]
@@ -1320,7 +1323,7 @@ where
 
 _Example_
 
-```json
+```text
 <-[11, 6131533,0,["5%"]]
 <-[11, 6131533,1,["25%"]]
 <-[11, 6131533,2,["65%"]]
@@ -1330,14 +1333,14 @@ _Example_
 
 _Example_
 
-```json
+```text
 <-[11, 6131533, 0, ["preparing for Hello, world!"]]
 <-[9, 6131533, ["Hello, world!"]]
 ```
 
 _Example_
 
-```json
+```text
 <-[11, 6131533, 0, [330]]
 <-[11, 6131533, 1, [530]]
 <-[11, 6131533, 2, [360]]
@@ -1346,7 +1349,7 @@ _Example_
 
 _Example_
 
-```json
+```text
 <-[11, 6131533, 0, {"userid": 123}]
 <-[11, 6131533, 1, {"karma": 10}]
 <-[11, 6131533, 2, {"level": 3}]
@@ -1387,7 +1390,7 @@ _Example_
 
 `[11, 6131533, 0, [330]]`
 
-`[12, 6131533, 1, [530]]`
+`[12, 6131533]`
 
 `[5, 6131533, 409, "Process aborted"]`
 
@@ -1413,6 +1416,7 @@ _Example_
 
 ITMP pre-defines the following error codes. ITMP peers MUST use only the defined error messages.
 
+* 202 Session closure acknowledged
 * 304 Not Modified
 * 306 No Event (if CALL to event topic but no event this time)
 
@@ -1433,7 +1437,11 @@ ITMP pre-defines the following error codes. ITMP peers MUST use only the defined
 
 * 500 Internal Server Error
 * 501 Not Implemented
+* 504 Timeout
 * 507 Insufficient Storage
+* 512 Bad Argument
+* 513 Session Closing
+* 514 Close Realm
 
 ### 11.1. 400 Bad request
 
@@ -1452,15 +1460,15 @@ When a Peer restrict using some methodta or arguments they MUST respond with an 
 
 ### 11.4. 404 Not Found
 
-A Node could not perform a call or other action, since no procedure is currently registered under the given URI.
+The requested Realm, resource or subscription could not be found.
 
 ### 11.5. 405 Method Not Allowed
 
-A Node could not perform a call or other action, since type of uri is not intended to called function (for example CALL for event uri).
+The operation is undefined for this resource, for example PUBLISH to a URI identifying a procedure.
 
 ### 11.6. 406 Not Acceptable
 
-A Node could not perform a call or other action, since type of uri is not intended to called function (for example CALL for event uri).
+The peer recognizes a valid request option but cannot satisfy the requested value.
 
 ### 11.7. 413 Request Entity Too Large
 
@@ -1502,47 +1510,47 @@ A Node could not perform a call or other action, since call is not implemented.
 
 A Node could not perform a call or other action, since no storage space.
 
-### 11.17. 512 Bag argument
+### 11.17. 512 Bad Argument
 
 A call failed since the given argument types or values are not acceptable to the called procedure. In this case the Callee may throw this error. Alternatively a Router may throw this error if it performed _payload validation_ of a call, call result or publish, and the payload did not conform to the requirements.
 
-### 11.18. 513 Session Close
+### 11.18. 513 Session Closing
 
-The Peer is shutting down completely - used as a "DISCONNECT" (or "ABORT") reason.
+The Peer is closing its session, for example during host shutdown.
 
-### 11.19. 513 system shutdown
+### 11.19. 514 Close Realm
 
-The Peer is shutting down completely - used as a "DISCONNECT" (or "ABORT") reason.
+The Realm is closing. A Peer may use this code to initiate DISCONNECT.
 
-### 11.21. 514 close realm
+### 11.20. 202 Session Closure Acknowledged
 
-A Peer acknowledges ending of a session - used as a "DISCONNECT" reply reason.
-
-### 11.22. 202 goodbye and out
+A Peer uses this code in its DISCONNECT reply.
 
 ## 12. Examples
 
 ### 12.1  Simple example
 
+The session is already open and the Client has subscribed to StateChanged.
+
 | Client Send | Server send |
 | --- | --- |
 | `[DESCRIBE, 0, ""]` | ```[RESULT, 0, ["FireGuard`Fire Alarm and automatic Destiguishing board%1.0.10.435#231268834874553@NSC Communication Siberia`:Node,Fireguard","getState&","StateChanged!"] ]``` |
-| `[DESCRIBE, 1, "getState"]` | ```[RESULT, 1, ["getState`Get Area State`&s`Area state`(s`Area name`)"] ]``` |
-| `[DESCRIBE, 2, "getState"]` | ```[RESULT, 2, ["StateChanged`Inform about new state of area`!s`Area name`s`Area state`"] ]``` |
+| `[DESCRIBE, 1, "getState"]` | ```[RESULT, 1, ["getState`Get Area State`&(s`Area name`)s`Area state`"] ]``` |
+| `[DESCRIBE, 2, "StateChanged"]` | ```[RESULT, 2, ["StateChanged`Inform about new state of area`![s`Area name`,s`Area state`]"] ]``` |
 | `[CALL, 3, "getState", ["Area1"] ]` | ```[RESULT, 3, ["Norm"]]``` |
-| `-` | ```[EVENT, 0, "StateChanged" ["Area1","Alarm"]]``` |
-| `-` | ```[PUBLISH, 1, "StateChanged" ["Area1","Norm"]]``` |
-| `[RESULT,1]` | `-` |
+| `-` | `[EVENT, 0, "StateChanged", ["Area1","Alarm"]]` |
+| `-` | `[PUBLISH, 1, "StateChanged", ["Area1","Norm"]]` |
+| `[RESULT, 1, 901]` | `-` |
 
 ### 12.2  Temperature sensor example
 
 | Sensor Send | Server send |
 | --- | --- |
-| ```[CONNECT, 0, "TemperatureSensor`Smart Termometer%1.0#A2DF31CD@NSC Communication Siberia`:Sensor"]``` | ```[CONNECT, 0]``` |
-| `-` | ```[SUBSCRIBE, 0, ["Temp"] ]``` |
+| ```[CONNECT, 0, "TemperatureSensor`Smart Termometer%1.0#A2DF31CD@NSC Communication Siberia`:Sensor"]``` | `[CONNECTED, 0, "server", {"roles":{"subscriber":{}}}]` |
+| `-` | `[SUBSCRIBE, 0, "Temp"]` |
 | `[RESULT, 0, 0]` | `-` |
-| ```[EVENT, 0, "Temp" ["A2DF31CD",24]``` | `-`
-| ```[PUBLISH, 1, "Temp" ["A2DF31CD",23]``` | `[RESULT,1]` |
+| `[EVENT, 0, "Temp", ["A2DF31CD",24]]` | `-` |
+| `[PUBLISH, 1, "Temp", ["A2DF31CD",23]]` | `[RESULT, 1, 902]` |
 
 ## 13. Ordering Guarantees
 
@@ -1552,9 +1560,8 @@ A ITMP Advanced Profile may provide applications options to relax ordering guara
 ### 13.1. Publish & Subscribe Ordering
 
 Regarding *Publish & Subscribe*, the ordering guarantees are as follows:
-If _Subscriber A_ is subscribed to both *Topic 1* and *Topic 2*, and _Publisher B_ first publishes an *Event 1* to *Topic 1* and then an *Event 2* to *Topic 2*, then _Subscriber A_ will first receive *Event 1* and then *Event 2*. This also holds if *Topic 1* and *Topic 2* are identical.
-In other words, ITMP guarantees ordering of events between any given _pair_ of Publisher and Subscriber.
-Further, if _Subscriber A_ subscribes to *Topic 1*, the "SUBSCRIBED" message will be sent by the _Broker_ to _Subscriber A_ before any "EVENT" message for *Topic 1*.
+With immediate delivery, events delivered from one Publisher to one Subscriber preserve publication order, including across topics. For subscriptions using a positive `min_interval_ms`, delivered events preserve order within each subscription and concrete topic. A delayed event can arrive after events on other topics or subscriptions.
+The Broker MUST send the subscription RESULT before the first EVENT for that subscription.
 There is no guarantee regarding the order of return for multiple subsequent subscribe requests. A subscribe request might require the _Broker_ to do a time-consuming lookup in some database, whereas another subscribe request second might be permissible immediately.
 
 ### 13.2. Remote Procedure Call Ordering
