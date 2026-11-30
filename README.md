@@ -316,12 +316,12 @@ A routed message may begin with a destination address and then an optional sourc
 
 For an unaddressed CALL, the Dealer resolves the URI within the Caller's Realm. Known event topics follow the polling rules in Section 10.2.1. For procedures, the Dealer may use a configured URI-to-Callee binding or discover procedures by sending DESCRIBE with the empty URI to a Callee and indexing the names in its RESULT (Section 8.1). An unknown URI returns 404. Multiple matching Callees without a configured selection return 409. Bindings learned from a session expire when that session closes.
 
-When forwarding a CALL, the Dealer selects an unused request ID on the Callee's session and records both (session, request ID) pairs. It translates ARGUMENTS and CANCEL on the way to the Callee, and PROGRESS, RESULT and ERROR on the way back to the Caller. The forwarded ID stays reserved until the final RESULT or ERROR, or until the Callee's session closes. If the Caller disconnects first, the Dealer discards subsequent replies. If the Callee disconnects first, the Dealer returns ERROR 410 to the Caller.
+When forwarding a CALL, the Dealer selects an unused request ID on the Callee's session and records both (session, request ID) pairs. It translates RESULT and ERROR on the way back to the Caller. For an extended call (Section 10), it also translates ARGUMENTS and CANCEL toward the Callee and PROGRESS toward the Caller. The forwarded ID stays reserved until the final RESULT or ERROR, or until the Callee's session closes. If the Caller disconnects first, the Dealer discards subsequent replies. If the Callee disconnects first, the Dealer returns ERROR 410 to the Caller.
 
 ### 6.4. Message Definitions
 
 ITMP defines the following messages that are explained in detail in the following sections.
-Messages are mandatory for the roles that use them. PUBLISHED, SUBSCRIBED and UNSUBSCRIBED are names for successful RESULT replies (type 9) to PUBLISH, SUBSCRIBE and UNSUBSCRIBE respectively.
+Messages are mandatory for the roles that use them unless marked optional. PUBLISHED, SUBSCRIBED and UNSUBSCRIBED are names for successful RESULT replies (type 9) to PUBLISH, SUBSCRIBE and UNSUBSCRIBE respectively.
 
 #### 6.4.1. Session Lifecycle
 
@@ -375,7 +375,7 @@ Sent by peer as answer to DESCRIBE message
 
 ##### 6.4.2.1. EVENT
 
-Sent by a Publisher to a Subscriber/Broker to publish an event without acknowledge.
+EVENT delivers a publication without a reply. A receiver silently discards a rejected EVENT (Section 9.4).
 
 ```itmp
 [EVENT, Request:id, Topic:uri, Arguments, Options:dict]
@@ -437,10 +437,11 @@ Call as originally issued by the Caller.
 
 ##### 6.4.3.2. ARGUMENTS
 
-Provide additional arguments to the call to Callee during call execution.
+The Caller sends additional input to the Callee in data chunks. The shorter form marks the end of input.
 
 ```itmp
 [ARGUMENTS, CALL.Request:id, Sequence:integer, Arguments, Options:dict]
+[ARGUMENTS, CALL.Request:id, Sequence:integer]
 ```
 
 ##### 6.4.3.2. PROGRESS
@@ -489,9 +490,9 @@ Result of a call as returned to Caller if the error occur during call execution.
 | 9 | [RESULT, Request:id, Result, Options:dict] | response notification
 | | __Description__
 | 6 | [DESCRIBE, Request:id, Topic:uri, Options:dict] | get description
-| | __RPC__
+| | __RPC (Basic Profile)__
 | 8 | [CALL, Request:id, Procedure:uri, Arguments, Options:dict] | call
-|  | __RPC Extended__
+|  | __Extended RPC (optional)__
 | 10 | [ARGUMENTS, CALL.Request:id, Sequence:integer, Arguments, Options:dict] | additional arguments for call
 | 11 | [PROGRESS, CALL.Request:id, Sequence:integer, Result, Options:dict] | call in progress
 | 12 | [CANCEL, CALL.Request:id, Options:dict] | call cancel
@@ -525,7 +526,7 @@ SHOULD be sent.
 
 ### 6.7. Empty Arguments
 
-Implementations SHOULD avoid sending empty "Arguments" lists if Options is empty.
+Senders SHOULD omit an empty Arguments list when Options is empty, except in an ARGUMENTS stream. A sender MUST preserve an explicit empty list or dictionary in a data chunk. Only the three-element ARGUMENTS message ends the input stream.
 E.g. a "CALL" message
 
 ```itmp
@@ -745,7 +746,7 @@ go & `set pwm for wheels drivers`( <i16`left pwm[-1280..1280]`,i16`right pwm[-12
 
 to & `set target position` (<i32`left target pos$ticks`, i32`right target pos$ticks`, i32`max speed$ticks per sec`,i32`acceleration$ticks per sec per sec`>) <i32`left position`,i32`right position`,i32`time stamp$us`,i32`echolocator distance$mm`>
 
-sp &`set movig speed` (<i32`left speed$ticks per sec`,i32`right speed$ticks per sec`, i32`acceleration$ticks per sec per sec`>) : <i32`left position`,i32`right position`,i32`time stamp$us`, i32`echolocator distance$mm`>
+sp &`set moving speed` (<i32`left speed$ticks per sec`,i32`right speed$ticks per sec`, i32`acceleration$ticks per sec per sec`>) : <i32`left position`,i32`right position`,i32`time stamp$us`, i32`echolocator distance$mm`>
 
 set &`set servos position` (<u16`srvo1$us[1000..2000]`,u16`servo2$us[1000..2000]`>)
 
@@ -1051,7 +1052,7 @@ where
 
 "Options" is a dictionary that allows to provide additional publication request details in an extensible way. This is described further below.
 
-That publications are unacknowledged, and the Broker will not respond, whether the publication was successful indeed or not.
+A receiver MUST silently discard any EVENT it cannot accept, including one with an invalid topic. It sends neither RESULT nor ERROR for an EVENT. A Publisher that needs a reply uses PUBLISH.
 
 _Example_
 
@@ -1161,18 +1162,13 @@ _Example_
 
 ## 10. Remote Procedure Calls
 
-All of the following features for Remote Procedure Calls are mandatory for ITMP Basic Profile implementations supporting the respective roles.
+The Basic Profile requires CALL, RESULT and ERROR for the applicable RPC roles. Extended RPC adds ARGUMENTS, PROGRESS and CANCEL as one optional Advanced Profile feature. Each peer advertises `"rpc_extended": true` in its participating role dictionary (`caller`, `callee` or `dealer`) in CONNECT or CONNECTED (Section 7.1). A link uses Basic RPC unless both roles advertise support or both endpoints enable Extended RPC in a sessionless binding.
+
+On an enabled link, the Caller selects Extended RPC for a call by sending null Arguments (streamed input) or setting `CALL.Options.rpc_extended` to `true` (for example, to request progress with ordinary input). Only calls selected this way may use ARGUMENTS, PROGRESS or CANCEL. A peer receiving an extended CALL on a Basic link MUST return ERROR 501 before forwarding or executing it. For an extended CALL, the Dealer MUST preserve the selection when forwarding to the Callee, or return ERROR 501 before forwarding if the Callee's link is Basic.
 
 ### 10.2. Calling
 
-The message flow between Callers, a Dealer and Callees for calling procedures and invoking endpoints involves the following messages:
-
-1. "CALL"
-2. "ARGUMENTS"
-3. "PROGRESS"
-4. "CANCEL"
-5. "RESULT"
-6. "ERROR"
+A Caller starts a call with CALL. The final reply is either RESULT or ERROR. An extended call may also carry streamed arguments, progress updates or a cancellation request before the final reply.
 
 The execution of remote procedure calls is asynchronous, and there may be more than one call outstanding. A call is called outstanding (from the point of view of the Caller), when a (final) result or error has not yet been received by the Caller.
 
@@ -1193,7 +1189,7 @@ where
 "Procedure" is the URI of the procedure to be called.
 A CALL to a known event topic polls its latest available event. It returns the event Arguments in RESULT, or ERROR 306 if no event is available. Polling does not consume the event or create a subscription. Retention is optional.
 
-"Arguments" is a list of positional arguments or a dictionary of keyword arguments, and may be empty or omitted. An explicit `null` signals that ARGUMENTS messages will supply the input.
+"Arguments" is a list of positional arguments or a dictionary of keyword arguments, and may be empty or omitted. An explicit `null` selects Extended RPC and signals that ARGUMENTS messages will supply the input.
 
 _Example_
 
@@ -1275,9 +1271,9 @@ where
 
 "CALL.Request" is the ID from the original invocation request.
 
-"Arguments" is a list of positional result elements (each of arbitrary type) or dictionary of keyword result elements (each of arbitrary type). The Arguments may be empty or even omitted.
+"Arguments" carries a list of positional input values or a dictionary of keyword input values. An explicit `[]` or `{}` consumes one sequence number and leaves the stream open. The three-element end marker has no Options field.
 
-"Options"is a dictionary that allows to provide additional options.
+"Options" is an optional dictionary on a data chunk.
 
 _Example_
 
@@ -1285,8 +1281,9 @@ _Example_
 ->[8, 6131533,"fill",null]
 ->[10, 6131533,0,[5]]
 ->[10, 6131533,1,[25]]
-->[10, 6131533,2,[65]]
-->[10, 6131533,3]
+->[10, 6131533,2,[]]
+->[10, 6131533,3,[65]]
+->[10, 6131533,4]
 <-[9, 6131533]
 ```
 
@@ -1296,14 +1293,15 @@ _Example_
 ->[8, 6131533, "add_user", null]
 ->[10, 6131533, 0, {"userid": 123}]
 ->[10, 6131533, 1, {"karma": 10}]
-->[10, 6131533, 2, {"level": 3}]
-->[10, 6131533, 3]
+->[10, 6131533, 2, {}]
+->[10, 6131533, 3, {"level": 3}]
+->[10, 6131533, 4]
 <-[9, 6131533]
 ```
 
 #### 10.2.3. PROGRESS
 
-The Callee may send intermediate results in PROGRESS messages before the final RESULT or ERROR. PROGRESS has its own sequence starting at zero and increasing by one per message.
+For an extended call, the Callee may send intermediate results in PROGRESS messages before the final RESULT or ERROR. PROGRESS has its own sequence starting at zero and increasing by one per message.
 
 ```itmp
 [PROGRESS, CALL.Request:id, 0, Arguments, Options:dict]
@@ -1324,6 +1322,7 @@ where
 _Example_
 
 ```text
+->[8, 6131533, "com.myapp.report", [], {"rpc_extended": true}]
 <-[11, 6131533,0,["5%"]]
 <-[11, 6131533,1,["25%"]]
 <-[11, 6131533,2,["65%"]]
@@ -1358,7 +1357,7 @@ _Example_
 
 #### 10.2.3. CANCEL
 
-If the Callee produce the result using PROGRESS messages Caller can stop the call by sending "CANCEL" message to the Dealer:
+The Caller may request cancellation of an outstanding extended call by sending CANCEL to the Dealer. The call ends with its final RESULT or ERROR.
 
 `[PROGRESS, CALL.Request:id, 0, Arguments, Options:dict]`
 
@@ -1414,7 +1413,7 @@ _Example_
 
 ## 11. Error codes
 
-ITMP pre-defines the following error codes. ITMP peers MUST use only the defined error messages.
+ITMP pre-defines the following error codes. ITMP peers MUST use only the defined error messages. The rules for sending ERROR apply to requests that expect a reply. Rejected EVENT messages are discarded as specified in Section 9.4.
 
 * 202 Session closure acknowledged
 * 304 Not Modified
@@ -1445,7 +1444,7 @@ ITMP pre-defines the following error codes. ITMP peers MUST use only the defined
 
 ### 11.1. 400 Bad request
 
-When a Peer provides an incorrect URI for any URI-based attribute of a ITMP message (e.g. realm, topic), then the other Peer MUST respond with an "ERROR" message and give the code 400 for such requests
+If a request that expects a reply contains an invalid URI or topic filter, the receiver MUST return ERROR 400 with the original request ID. For example, a PUBLISH to `sensor.#` receives ERROR 400 because wildcards are only valid in subscription filters. An EVENT to that topic is silently discarded.
 
 ### 11.2. 401 Unauthorized
 
@@ -1504,7 +1503,7 @@ A Node could not perform a call or other action, since internal error.
 
 ### 11.15. 501 Not Implemented
 
-A Node could not perform a call or other action, since call is not implemented.
+The peer cannot implement the requested operation. This includes a CALL requesting Extended RPC on a link that supports only Basic RPC (Section 10).
 
 ### 11.16. 507 Insufficient Storage
 
