@@ -109,7 +109,7 @@ The Publish & Subscribe messaging pattern involves peers of two different roles:
 * Subscriber
 * Publisher
 
-A Publisher sends a concrete topic and its event payload. Subscribers receive matching events with the topic URI or its advertised numeric alias (Section 9.4.1).
+A Publisher sends a concrete topic and its event payload. Each EVENT identifies its topic by URI or advertised numeric alias. For a subtree subscription, the topic is the root of the selected subtree (Section 9.3.3).
 
 Broker act both as Publisher for Subscribers and as Subscriber for Publishers at the same time. Brokers route events incoming from Publishers to Subscribers that are subscribed to respective topics.
 
@@ -151,7 +151,7 @@ To avoid resource naming conflicts, the package naming convention from Java is u
 ##### 5.1.1.1. Relaxed/Loose URIs
 
 URI components (the parts between two "."s, the head part up to the first ".", the tail part after the last ".") MUST NOT contain a ".", "#" or whitespace characters and MUST NOT be empty (zero-length strings), except for whole URI that can be an empty string.
-Dots separate URI components. The character "#" is reserved for subscription filters (Section 9.2). Canonical topic and procedure URIs MUST NOT contain `@`, the alias delimiter in DESCRIBE. The following expression checks the URI syntax shared by topics and procedures. Section 9.1 defines additional topic restrictions. The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
+Dots separate URI components. The character "#" is reserved for subscription filters (Section 9.2). Canonical topic and procedure URIs MUST NOT contain `@`, the alias delimiter in DESCRIBE. The following expression checks the URI syntax shared by topics and procedures. Topic names also reserve `+` and `*` for filters (Section 9.1). The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
 
 ```regexp
 loose URI check disallowing empty URI components
@@ -205,7 +205,7 @@ The following is a complete list of usage of IDs in the three categories for all
 
 ##### 5.1.2.2. Router Scope IDs
 
-* "Subscription" in SUBSCRIBED or RESULT for SUBSCRIBE
+* "Subscription" in SUBSCRIBED or RESULT for SUBSCRIBE, in UNSUBSCRIBE by ID, and in `EVENT.Options.subscription` when present
 
 ##### 5.1.2.3. Session Scope IDs
 
@@ -217,11 +217,11 @@ The following is a complete list of usage of IDs in the three categories for all
 
 #### 5.1.3. Numeric resource aliases
 
-A node MAY assign one integer alias to a procedure or a concrete event topic. It advertises the alias to a peer only when that peer requests it with `"aliases": true` in DESCRIBE. The alias follows the canonical URI in the returned member name, for example `some_event@4`. In a message's resource field the alias is the integer `4`. The canonical URI `"some_event"` always remains valid. Aliases use the ID range in Section 5.1.2, including zero, independently of catalogue order.
+A node MAY assign one integer alias to a procedure or a concrete event topic, including a subtree root used as an EVENT topic. It advertises the alias to a peer only when that peer requests it with `"aliases": true` in DESCRIBE. The alias follows the canonical URI in the returned member name, for example `some_event@4`. An alias used as the entire resource field is an integer, for example `4`. Inside a subtree selector, `@` followed by decimal digits identifies the root by alias (Section 9.3.3). The canonical URI `"some_event"` always remains valid. Aliases use the ID range in Section 5.1.2, including zero, independently of catalogue order.
 
 Each peer owns its catalogue. Within that catalogue, aliases MUST be unique across procedures and topics. Once advertised, each URI-to-alias mapping stays fixed for the lifetime of the session in its Realm. A peer learns the mapping from the owner's successful DESCRIBE reply (Section 8.1.2) and discards it when the session or sessionless binding ends.
 
-DESCRIBE, CALL and SUBSCRIBE select members of the receiver's catalogue. EVENT and PUBLISH identify topics in the sender's catalogue. A Router resolves an incoming alias to its canonical URI before routing, authorization or filter matching. On each outgoing link it uses that link's mapping or the URI. When relaying discovery results, it applies the requesting peer's `aliases` option and uses its own catalogue for the mappings. An unknown alias yields ERROR 404 for a request expecting a reply. A receiver silently discards an EVENT carrying an unknown alias.
+DESCRIBE, CALL and SUBSCRIBE use resource aliases from the receiver's catalogue. EVENT and PUBLISH use topic aliases from the sender's catalogue. A Router resolves an incoming alias to its canonical URI before routing, authorization or filter matching. When delivering to a Subscriber, it uses the address form chosen by that subscription and the alias mapping for that link (Section 9.4.1). When relaying discovery results, it applies the requesting peer's `aliases` option and uses its own catalogue for the mappings. An unknown alias yields ERROR 404 for a request expecting a reply. A receiver silently discards an EVENT carrying an unknown alias.
 
 ### 5.2. Serializations
 
@@ -403,13 +403,13 @@ Section 8.1 defines the descriptor syntax. Section 8.1.1 shows how a client can 
 
 ##### 6.4.3.1. EVENT
 
-EVENT delivers a publication without a reply. A receiver silently discards a rejected EVENT (Section 9.4).
+EVENT delivers a publication, or a subtree snapshot or update, without a reply. A receiver silently discards a rejected EVENT (Section 9.4).
 
 ```itmp
 [EVENT, Request:id, Topic:uri|alias, Arguments, Options:dict]
 ```
 
-For each accepted publication, the Broker evaluates each matching subscription once and applies its delivery options independently (Section 9.3.1). When more than one subscription of the same Subscriber matches, the Broker includes the corresponding ID in `EVENT.Options.subscription` on each delivered copy.
+The Broker evaluates each matching ordinary subscription once and applies its delivery options independently. If several ordinary subscriptions of the same Subscriber match a publication, each copy carries the corresponding ID in `EVENT.Options.subscription`. Subtree snapshots and updates carry the root in `Topic` and the selected leaf values in `Arguments` (Section 9.3.3).
 
 ##### 6.4.3.2. PUBLISH and PUBLISHED
 
@@ -529,7 +529,7 @@ The Callee returns ERROR when a CALL fails.
 | 11 | [PROGRESS, CALL.Request:id, Sequence:integer, Result, Options:dict] | call in progress
 | 12 | [CANCEL, CALL.Request:id, Options:dict] | call cancel
 | | __publish__
-| 13 | [EVENT, Request:id, Topic:uri\|alias, Arguments, Options:dict] | event
+| 13 | [EVENT, Request:id, Topic:uri\|alias, Arguments, Options:dict] | publication or subtree snapshot/update
 | 14 | [PUBLISH, Request:id, Topic:uri\|alias, Arguments, Options:dict] | publish with acknowledgement
 | 15 | [PUBLISHED, PUBLISH.Request:id, Publication:id, Options:dict] | acknowledge publication
 | | __subscribe__
@@ -544,7 +544,7 @@ ITMP uses type codes from the core range [0, 19]. Implementations MAY define and
 
 ### 6.7. Empty Options
 
-A trailing Options dictionary is optional. Receivers MUST accept either an omitted dictionary or an empty one. Senders SHOULD omit empty Options.
+Where a message form defines a trailing Options dictionary, it is optional. Receivers MUST accept either an omitted dictionary or an empty one. Senders SHOULD omit empty Options.
 E.g. a "CALL" message
 
 ```itmp
@@ -802,7 +802,7 @@ For example, the short entry `some_event@4!` can be looked up by the URI `"some_
 | Member | Signature | What the client learns |
 | --- | --- | --- |
 | Procedure | `uri&(input)output` | The type inside the parentheses describes CALL.Arguments. The type after them describes the application payload in the final RESULT. Empty parentheses mean no input. An omitted output type means success with no result values. |
-| Event | `topic!payload` | The topic is the exact URI a client can subscribe to. The type after `!` describes EVENT.Arguments. |
+| Event | `topic!payload` | The topic is the exact URI a client can subscribe to. The type after `!` describes the value carried in the `Arguments` of an ordinary EVENT. |
 
 The optional backtick-delimited description before the marker explains what the method does or when the source publishes the event. Field annotations can give a label, unit, range or allowed values. The outermost input, output or event type determines the payload shape.
 
@@ -813,9 +813,9 @@ The optional backtick-delimited description before the marker explains what the 
 | `{channel:s,value:f,quality?:s}` | A dictionary with the declared keys. The sender may omit `quality`. For example, `{"channel":"room","value":21.5}` is valid. |
 | `<u16>` | One positional element containing the packed bytes. For the value 1, JSON carries `["AQA="]` and CBOR carries an array containing the byte string `01 00`. |
 
-For an event with no payload, use `topic![]` as the full descriptor. In messages with an application payload, the omission rules in Section 6.8 apply. If Options follow an empty application payload, keep `[]` in the payload slot.
+For an event with no payload, use `topic![]` as the full descriptor. In messages with an application payload, the omission rules in Section 6.8 apply. If Options follow an empty positional payload, keep `[]` in the payload slot.
 
-For a wildcard subscription, the client selects the descriptor using the concrete topic in each EVENT, matching an integer to the alias in the advertised member name. Delivery controls such as `min_interval_ms` belong in SUBSCRIBE.Options. The successful SUBSCRIBE reply returns the subscription ID and echoes the controls the receiver accepted.
+For an ordinary wildcard subscription, the client selects the descriptor using the concrete topic URI in each EVENT. For a subtree subscription, the client resolves `EVENT.Topic` to the root URI and appends each relative path in `Arguments` to identify the corresponding leaf (Section 9.3.3). Delivery controls such as `min_interval_ms` belong in SUBSCRIBE.Options. The successful SUBSCRIBE reply returns the subscription ID and echoes the controls the receiver accepted.
 
 In this example the client uses an open session to a thermometer that handles both calls and subscriptions. It first reads a value, then subscribes to future measurements.
 
@@ -839,7 +839,7 @@ In this example the client uses an open session to a thermometer that handles bo
 
 For root and single-member lookups, the responder MUST include the `@<integer>` suffix for each returned member with an assigned alias when `aliases` is `true`. If `aliases` is omitted or `false`, the responder MUST omit all alias suffixes from that reply, including when `full` is `true` or the lookup uses an integer. Members without an assigned alias always omit the suffix. Previously advertised mappings remain valid for that peer until the session or binding ends (Section 5.1.3).
 
-For example, the client first requests the default catalogue, subscribes by URI and receives `"some_event"` in EVENT. It then requests aliases. The node advertises method `get_guide` as 1 and topic `some_event` as 4, so the client can look up the event descriptor by number.
+For example, the client subscribes by URI, then requests aliases. The node advertises method `get_guide` as 1 and topic `some_event` as 4. The client can now look up the event descriptor by number. Its existing subscription still receives `"some_event"` in EVENT.
 
 ```text
 ->[6, 16, ""]
@@ -849,6 +849,7 @@ For example, the client first requests the default catalogue, subscribes by URI 
 <-[13, 79, "some_event", {"channel":"room"}]
 ->[6, 18, "", {"aliases": true}]
 <-[9, 18, ["display:Node", "get_guide@1&", "some_event@4!", "notice!"]]
+<-[13, 80, "some_event", {"channel":"hall"}]
 ->[6, 19, 4]
 <-[9, 19, ["some_event`Emitted whenever a reading is ready`!{channel:s,quality?:s}"]]
 ```
@@ -870,29 +871,31 @@ On a higher-bandwidth link, the client can request all three full descriptors an
 
 An older node ignores options it does not recognize (Section 6.1). If it ignores `aliases`, the client uses the canonical URIs. If the node ignores `full` or returns ERROR 413 because the full reply would exceed the message size limit, the client can request descriptors individually.
 
-The client calls method 1 and repeats its subscription by alias 4, receiving the same subscription ID. It unsubscribes using that ID, then subscribes with a wildcard. Events on `some_event` now carry 4 in either case. Events on `notice` carry the string URI because the topic has no alias.
+The client calls method 1, ends its URI subscription and subscribes using the integer `4`. That subscription receives `4` in EVENT. The subsequent `+` subscription receives the concrete topic names `"some_event"` and `"notice"`.
 
 ```text
 ->[8, 21, 1]
 <-[9, 21, ["https://example.org/display/guide"]]
-->[16, 22, 4]
-<-[9, 22, 700]
-<-[13, 80, 4, {"channel":"room","quality":"good"}]
-->[18, 23, 700]
-<-[9, 23]
-->[16, 24, "+"]
-<-[9, 24, 701]
-<-[13, 81, 4, {"channel":"hall"}]
-<-[13, 82, "notice", ["Ready"]]
+->[18, 22, 700]
+<-[9, 22]
+->[16, 23, 4]
+<-[9, 23, 701]
+<-[13, 81, 4, {"channel":"room","quality":"good"}]
+->[18, 24, 701]
+<-[9, 24]
+->[16, 25, "+"]
+<-[9, 25, 702]
+<-[13, 82, "some_event", {"channel":"hall"}]
+<-[13, 83, "notice", ["Ready"]]
 ```
 
 ## 9. Publish and Subscribe
 
-Publish & Subscribe operations are mandatory for the respective roles. Section 6.2.1 defines the allowed success replies. The subscription delivery options in Section 9.3.1 are optional.
+Publish & Subscribe operations are mandatory for the respective roles. Section 6.2.1 defines the allowed success replies. The delivery controls in Section 9.3.1 and the subtree selectors in Section 9.3.3 are optional.
 
 ### 9.1. Topics
 
-A topic's canonical name is a nonempty, case-sensitive URI (Section 5.1.1) consisting of one or more nonempty levels separated by dots. A topic name MUST NOT contain whitespace, `+`, `#` or `@`. A concrete topic may also have an advertised numeric alias (Section 5.1.3).
+A topic's canonical name is a nonempty, case-sensitive URI (Section 5.1.1) consisting of one or more nonempty levels separated by dots. A topic name MUST NOT contain whitespace, `+`, `#`, `@` or `*`. Subtree filters use `*` to select leaves and may use a leading `@` to address the root by alias (Section 9.3.3). A concrete topic may also have an advertised numeric alias (Section 5.1.3).
 
 In comparison to a message queue a topic is very lightweight. There is no need for a client to create the desired topic before publishing or subscribing to it, because a broker accepts each valid topic without any prior initialization.
 
@@ -907,7 +910,7 @@ Here are a few example topics:
 
 ### 9.2. Wildcards
 
-A subscription filter is a nonempty, dot-separated string. Each level MUST be a literal topic level from Section 9.1, a single `+`, or a single `#` in the last position. A filter without wildcards selects the exact topic name.
+An ordinary subscription filter is a nonempty, dot-separated string. Each level MUST be a literal topic level from Section 9.1, a single `+`, or a single `#` in the last position. A filter without wildcards selects the exact topic name. A filter containing `*` must match the subtree selector grammar in Section 9.3.3. The `+` and `#` filters deliver ordinary publications.
 
 __Single Level: +__
 
@@ -954,6 +957,13 @@ Topic string 	| ITMP subscribe |	ITMP publish
 topic# |	No |	No
 topic+ |	No |	No
 `topic@4` | No | No
+`topic.*` | Yes | No
+`topic.*(one,nested.two)` | Yes | No
+`@12.*` | Yes | No
+`@12.*(one,nested.two)` | Yes | No
+`topic@12.*` | No | No
+`topic.*()` | No | No
+`topic.*.child` | No | No
 topic.# |	Yes |	No
 topic.+ |	Yes |	No
 topic## |	No |	No
@@ -1011,7 +1021,7 @@ The message flow between Clients implementing the role of Subscriber and Routers
 5. "ERROR"
 
 A Subscriber may subscribe to zero, one or more topics, and a Publisher publishes to topics without knowledge of subscribers.
-After the Broker accepts SUBSCRIBE, the Subscriber receives matching future events asynchronously, subject to the accepted delivery options.
+After the Broker accepts SUBSCRIBE, the Subscriber receives matching future events asynchronously, subject to the accepted delivery options. A new subtree subscription starts with a snapshot of current values.
 A subscription lasts for the duration of a session, unless a Subscriber opts out from a previously established subscription via the "UNSUBSCRIBE" message.
 A Subscriber may attach several local handlers to one subscription.
 
@@ -1027,9 +1037,9 @@ where
 
 "Request" is the Subscriber's request ID (Section 5.1.2).
 
-"Options" is an optional dictionary. Omitting it or sending `{}` requests every matching event as it arrives.
+"Options" is an optional dictionary. For an ordinary filter, omitting it or sending `{}` requests every matching event as it arrives.
 
-"Topic" is a filter string (Section 9.2) or an alias advertised by the receiver for one concrete topic. Wildcard filters use the string form. The Broker matches the resolved URI and returns the same subscription ID for URI and alias subscriptions with the same effective options. After a successful subscription by alias, matching EVENTs carry that integer (Section 9.4.1). A known procedure alias used as a subscription target returns ERROR 405.
+"Topic" is a filter string (Section 9.2) or an advertised integer alias for one exact topic. A URI or ordinary wildcard filter selects delivery by name. An integer selects delivery by alias. A subtree selector is always a string and selects the address form with its root (Section 9.3.3). The Broker resolves aliases for matching and preserves the chosen form for every EVENT. An unknown or unadvertised alias returns ERROR 404. An advertised procedure alias used as an exact topic or subtree root returns ERROR 405.
 
 _Example_
 
@@ -1056,22 +1066,22 @@ _Example_
 [9, 713845233, 5233]
 ```
 
-A repeated SUBSCRIBE from the same session for the same filter and effective options MUST return the existing subscription ID and preserve its delivery state. Different filters or effective options receive distinct IDs within that session. An ID may be shared across sessions. Each Subscriber has its own delivery state.
+Repeating an ordinary SUBSCRIBE on the same session with the same filter, address form and effective options MUST return the existing subscription ID and preserve its delivery state. A URI and its integer alias create separate subscriptions with distinct IDs, as do different filters or effective options. For subtree selectors, see Section 9.3.3. An ID may be shared across sessions. Each Subscriber has its own delivery state.
 
 ##### Optional delivery controls
 
 | SUBSCRIBE option | Type and default | Delivery rule |
 | --- | --- | --- |
-| `min_interval_ms` | Non-negative integer, default `0` | Minimum time in milliseconds between two EVENT sends for the same subscription and concrete topic. Zero allows immediate delivery. |
-| `changes_only` | Boolean, default `false` | Send the first matching payload and subsequently send only changes from the last payload delivered for that topic. |
+| `min_interval_ms` | Non-negative integer, default `0` | Minimum time in milliseconds between EVENT sends, measured per concrete topic for ordinary subscriptions and across the whole subscription for subtree delivery. Zero allows immediate delivery. |
+| `changes_only` | Boolean, default `false` | For ordinary subscriptions, send the first matching payload and subsequently send only changes from the last payload delivered for that topic. Subtree selectors always report changes after their initial snapshot. |
 
-The Broker, or the Publisher accepting SUBSCRIBE on a direct link, sends the first matching event for each concrete topic as soon as it arrives after the successful SUBSCRIBE reply. It measures the interval from its last send on a monotonic clock. An event arriving after the interval is eligible immediately. During the interval the sender keeps only the newest pending event for that topic. At expiry it sends the pending event unless `changes_only` suppresses it. An idle topic produces no events. A wildcard subscription keeps independent intervals for its matching topics.
+For ordinary subscriptions, the Broker, or the Publisher accepting SUBSCRIBE on a direct link, sends the first matching event for each concrete topic as soon as it arrives after the successful SUBSCRIBE reply. It measures the interval from its last send on a monotonic clock. An event arriving after the interval is eligible immediately. During the interval the sender keeps only the newest pending event for that topic. At expiry it sends the pending event unless `changes_only` suppresses it. An idle topic produces no events. A wildcard subscription keeps independent intervals for its matching topics.
 
 When both options apply, compare the newest payload with the last delivered payload at send time. A suppressed event leaves the time of the last send unchanged. Compare decoded Arguments recursively by value and type, with numbers compared by value, lists in order and dictionaries independent of key order. Omitted Arguments are equivalent to an empty list. Event IDs and Options are excluded from the comparison.
 
 The Broker MUST echo each requested delivery option it applies, with its exact value, in the trailing Options of SUBSCRIBED or RESULT. Unsupported options are ignored and omitted from the reply under Section 6.1. An absent echo gives the Subscriber no guarantee for that option. For a supported option the Broker returns ERROR 420 for a wrong type, 400 for a negative interval, or 406 if it cannot honor an otherwise valid value. On error it leaves existing subscriptions unchanged.
 
-For an interval of `N > 0` milliseconds the rate limit is `1000 / N` events per second per topic. In this example the Subscriber requests at most two temperature updates per second and suppresses unchanged readings.
+For an ordinary subscription with an interval of `N > 0` milliseconds the rate limit is `1000 / N` events per second per topic. In this example the Subscriber requests at most two temperature updates per second and suppresses unchanged readings.
 
 ```json
 [16, 41, "sensor.temperature", {"min_interval_ms": 500, "changes_only": true}]
@@ -1117,7 +1127,7 @@ where
 
 "Request" is the Subscriber's request ID (Section 5.1.2).
 
-"Subscription" is the ID returned by SUBSCRIBE, or the original filter string (the resolved URI for an alias subscription). An integer in UNSUBSCRIBE always selects a subscription ID. For example, `[18, 42, 5233]` removes the subscription in Section 9.3.1. The Broker looks only at the requesting session. A filter identifying multiple subscriptions returns ERROR 409 and removes none. An unknown ID or filter returns ERROR 404.
+"Subscription" is the ID returned by SUBSCRIBE or, for a subscription created with a filter string, that original string including its root address form. For an exact integer-alias subscription, use the returned subscription ID. An integer in UNSUBSCRIBE always selects a subscription ID. For example, `[18, 42, 5233]` removes the subscription in Section 9.3.1. The Broker looks only at the requesting session. A filter identifying multiple subscriptions returns ERROR 409 and removes none. An unknown ID or filter returns ERROR 404.
 
 _Example_
 
@@ -1162,6 +1172,69 @@ _Example_
 [5, 85346237, 404, "No such subscription"]
 ```
 
+#### 9.3.3. Subtree subscriptions (optional)
+
+A Subscriber requests the current values of selected leaves and subsequent changes by sending a subtree selector as the `Topic` string of SUBSCRIBE (16). The table assumes the node advertised `subroot_path@12!` in response to DESCRIBE with `"aliases": true`.
+
+| `SUBSCRIBE.Topic` (string) | Leaves delivered | `EVENT.Topic` |
+| --- | --- | --- |
+| `subroot_path.*` | All visible leaves exactly one level below `subroot_path`. | `"subroot_path"` |
+| `@12.*` | All visible leaves exactly one level below `subroot_path`. | `12` |
+| `subroot_path.*(element1,element2)` | Exactly the two named leaves. | `"subroot_path"` |
+| `subroot_path.*(element1,motor.rpm)` | The direct leaf `element1` and the leaf `rpm` under `motor`. | `"subroot_path"` |
+| `@12.*(element1,motor.rpm)` | The same two leaves, with the keys `"element1"` and `"motor.rpm"`. | `12` |
+
+```itmp
+<subtree filter> ::= <root> '.*' [ '(' <path> { ',' <path> } ')' ]
+<root> ::= <level> { '.' <level> } | '@' <decimal alias>
+<path> ::= <level> { '.' <level> }
+```
+
+The root is a literal topic path or `@` followed by the decimal digits of a root alias advertised to this peer (Section 5.1.3). The `@` prefix is valid only at the start of the selector. For example, `12.*` addresses the URI `"12"`, while `@12.*` addresses alias `12`. Each listed path is relative to the resolved root and consists of nonempty, case-sensitive literal topic levels (Section 9.1). Inside the list, `(`, `)` and `,` serve only as delimiters. Whitespace, wildcards within a path, empty items and nested lists are invalid. Path order and repetition do not affect the selection. A leaf is a terminal node with a readable application value.
+
+##### Snapshot and updates
+
+On accepting a subtree subscription, the sender MUST immediately follow SUBSCRIBED (17) or RESULT (9) with one complete snapshot. The snapshot and all updates use the standard EVENT (Section 9.4.1). `Request` is an event ID chosen by the sender. For every EVENT on this subscription, `Topic` MUST be the root URI string if the selector names the root, or the bare integer if the selector uses `@<decimal alias>`. `Arguments` is a JSON object or CBOR map keyed by relative path. Each entry holds the leaf's application value. Scalars are encoded directly, and a list or dictionary retains its declared shape. Keys always use names, including when a leaf has a numeric alias.
+
+For example, `subroot_path` has three direct leaves and a branch named `motor`. Both peers here accept the request-specific replies in Section 6.2.1. The snapshot arrives even if all three values have been stable for hours. Changing `element1` from 34 to 35 then produces a one-key update.
+
+```text
+->[16, 50, "subroot_path.*"]
+<-[17, 50, 710]
+<-[13, 80, "subroot_path", {"element1":34,"element2":"some","element3":true}]
+<-[13, 81, "subroot_path", {"element1":35}]
+->[18, 51, 710]
+<-[19, 51]
+```
+
+The next subscription addresses the same root by alias and selects two leaves at different depths. Both EVENTs carry the integer topic `12`. A change to `motor.rpm` appears under the same dotted key as in the snapshot.
+
+```text
+->[16, 52, "@12.*(element1,motor.rpm)"]
+<-[9, 52, 711]
+<-[13, 82, 12, {"element1":35,"motor.rpm":900}]
+<-[13, 83, 12, {"motor.rpm":940}]
+```
+
+The sender establishes the snapshot and starts tracking changes at the same logical point. It queues later changes until the snapshot is sent. An existing root with no visible direct leaves yields `{}` for `root.*`. An explicitly named path must resolve to a readable leaf. A missing root or named leaf returns ERROR 404, and normal authorization errors apply. If the sender cannot provide a complete current snapshot, it rejects SUBSCRIBE before acknowledging it (ERROR 406, or 413 if the snapshot exceeds the message size limit).
+
+Each update contains only values that differ from the last values delivered for their paths. Apply each supplied key as a replacement and keep the cached values for absent keys. A newly visible direct leaf under `root.*` appears under its own name with its first value. The sender suppresses unchanged values and empty updates. To refresh the cached list after a leaf disappears, the Subscriber can unsubscribe and subscribe again for a new snapshot.
+
+`changes_only` applies to ordinary subscriptions. For subtree selectors, an accepted `min_interval_ms` applies only to updates and is measured across the subscription from the last send, including the snapshot. At each permitted send, compare the latest pending value per path against its delivered value (Section 9.3.1).
+
+Each accepted subtree SUBSCRIBE creates a separate subscription with its own ID, even when selectors share a root or are identical. Delivery of changes that match multiple subscriptions is implementation-defined. UNSUBSCRIBE with the ID from the reply ends that subscription (Section 9.3.2).
+
+##### Compatibility with older peers
+
+A receiver MUST reject a malformed selector with ERROR 400. A receiver implementing the current filter grammar that does not support subtree delivery MUST reject a valid selector with ERROR 501 and create no subscription.
+
+```text
+->[16, 53, "subroot_path.*"]
+<-[5, 53, 501, "Subtree subscriptions are not supported"]
+```
+
+Older strict validators can reject the filter as invalid. Earlier loose topic rules allowed a literal `*`, so some older nodes may acknowledge a name-based selector as an ordinary topic. The Subscriber initializes its view from the snapshot with the root address requested in SUBSCRIBE. If the snapshot never arrives, it can unsubscribe using the returned subscription ID after a local timeout.
+
 ### 9.4. Publishing and Events
 
 The message flow between Publishers, a Broker and Subscribers for publishing to topics and dispatching events involves the following messages:
@@ -1173,21 +1246,17 @@ The message flow between Publishers, a Broker and Subscribers for publishing to 
 
 #### 9.4.1. EVENT
 
-When a Publisher requests to publish an event to some topic, it sends an "EVENT" message to a Broker:
+A Publisher sends an EVENT to a Broker, and a Broker or directly connected Publisher can send an EVENT to a Subscriber.
 
 ```itmp
 [EVENT, Request:id, Topic:uri|alias, Arguments, Options:dict]
 ```
 
-where
+`Request` is an ephemeral ID chosen by the sender. For delivery to a Subscriber, `Topic` MUST use the address form chosen in SUBSCRIBE for the lifetime of that subscription. An exact URI or an ordinary `+` or `#` filter yields the concrete topic URI. An exact integer alias yields that integer. A subtree selector yields the root URI for a named root and the integer for an `@`-prefixed root (Section 9.3.3).
 
-"Request" is an ephemeral ID chosen by the Publisher. An EVENT has no reply.
+For an EVENT published to a Broker outside a subscription, the sender uses the canonical topic URI until it advertises that topic's alias to the Broker, then uses the integer on that session or binding (Section 5.1.3).
 
-`EVENT.Topic` MUST contain the canonical string URI by default. After the sender returns a concrete topic's alias in response to that peer's DESCRIBE with `"aliases": true`, it MUST use the advertised integer for that topic on the same session or binding. This applies to exact and wildcard subscriptions. The event request ID and any `Options.subscription` field keep their usual meanings.
-
-"Arguments" is a list or dictionary of application-level event payload elements. The list or dictionary may be of zero length.
-
-"Options" is a dictionary that allows to provide additional publication request details in an extensible way. This is described further below.
+`Arguments` is the application's list or dictionary and may be empty. Subtree snapshots and updates always include a dictionary in `Arguments`, even when the initial snapshot is `{}`. The optional trailing `Options` dictionary can identify a matching subscription (Section 6.4.3.1). EVENT receives no reply.
 
 A receiver MUST silently discard any EVENT it cannot accept, including one with an invalid topic. A Publisher that needs a reply uses PUBLISH.
 
@@ -1605,7 +1674,7 @@ The operation is undefined for this resource, for example PUBLISH to a URI ident
 
 ### 11.6. 406 Not Acceptable
 
-The peer recognizes a valid request option but cannot satisfy the requested value.
+The peer recognizes a valid request but cannot satisfy a requested option or supply the complete initial snapshot for a subtree selector (Section 9.3.3).
 
 ### 11.7. 413 Request Entity Too Large
 
@@ -1641,7 +1710,7 @@ A Node could not perform a call or other action, since internal error.
 
 ### 11.15. 501 Not Implemented
 
-The peer cannot implement the requested operation. This includes a CALL requesting Extended RPC on a link that supports only Basic RPC (Section 10).
+The peer cannot implement the requested operation. Examples include an extended CALL on a Basic RPC link (Section 10) and a recognized subtree selector on a receiver without subtree delivery (Section 9.3.3).
 
 ### 11.16. 507 Insufficient Storage
 
@@ -1701,8 +1770,8 @@ A ITMP Advanced Profile may provide applications options to relax ordering guara
 ### 13.1. Publish & Subscribe Ordering
 
 Regarding *Publish & Subscribe*, the ordering guarantees are as follows:
-With immediate delivery, events delivered from one Publisher to one Subscriber preserve publication order, including across topics. For subscriptions using a positive `min_interval_ms`, delivered events preserve order within each subscription and concrete topic. A delayed event can arrive after events on other topics or subscriptions.
-The Broker MUST send the successful SUBSCRIBE reply (SUBSCRIBED or RESULT) before the first EVENT for that subscription.
+With immediate delivery, ordinary events delivered from one Publisher to one Subscriber preserve publication order, including across topics. With a positive `min_interval_ms`, ordinary deliveries preserve order within each subscription and concrete topic. Within a subtree subscription, updates to each path preserve order. Keys within one map are unordered. A delayed event can arrive after events on other topics or subscriptions.
+The Broker MUST send the successful SUBSCRIBE reply (SUBSCRIBED or RESULT) before the first EVENT for that subscription. For a subtree subscription, the first EVENT is the complete snapshot on the root topic, followed by updates on that topic.
 There is no guarantee regarding the order of return for multiple subsequent subscribe requests. A subscribe request might require the _Broker_ to do a time-consuming lookup in some database, whereas another subscribe request second might be permissible immediately.
 
 ### 13.2. Remote Procedure Call Ordering
