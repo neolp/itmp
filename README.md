@@ -68,7 +68,7 @@ A Realm is a ITMP routing and administrative domain, optionally protected by aut
 A Session is a transient conversation between two Peers attached to a Realm and running over a Transport.
 A Transport connects two ITMP Peers and provides a channel over which ITMP messages for a ITMP Session can flow in both directions.
 ITMP can run over any Transport which is message-based, bidirectional, reliable and ordered.
-The default transport for ITMP is WebSocket [RFC6455].
+WebSocket is the default transport (Section 5.3.1). Section 5.3.3 defines a serial port transport for individually addressed devices on a shared bus.
 
 ## 4. Peers and Roles
 
@@ -257,30 +257,55 @@ With CBOR ([RFC 7049](https://tools.ietf.org/html/rfc7049)) serialization, each 
 ITMP assumes a transport with the following characteristics:
 
 1. message-based
-2. bidirectional (full-duplex)
+2. bidirectional at the message level, including over a half-duplex link that schedules both directions
 3. reliable and ordered
 
 There is no required transport or set of transports for ITMP implementations (but each implementation MUST, of course, implement at least one transport). Routers SHOULD implement more than one transport, enabling components using different kinds of transports to connect in an application.
 
 #### 5.3.1. WebSocket Transport
 
-The default transport binding for ITMP is WebSocket.
-In the Basic Profile, ITMP messages are transmitted as WebSocket messages: each ITMP message is transmitted as a separate WebSocket message (not WebSocket frame). The Advanced Profile may define other modes, e.g. a *batched mode* where multiple ITMP messages are transmitted via single WebSocket message.
-The ITMP protocol SHOULD BE negotiated during the WebSocket opening handshake between Peers using the WebSocket subprotocol negotiation mechanism.
+The client opens a `ws://` connection, or `wss://` for WebSocket over TLS. During the opening handshake it SHOULD offer the subprotocols it supports in `Sec-WebSocket-Protocol`. A server selecting a subprotocol returns one identifier from that offer. Peers that omit negotiation use a serialization agreed in advance for that endpoint. If they cannot agree on a serialization, they close the connection before exchanging ITMP messages. [RFC 6455, opening handshake](https://datatracker.ietf.org/doc/html/rfc6455#section-4)
 
-ITMP uses the following WebSocket subprotocol identifiers for unbatched modes:
+In the Basic Profile, one WebSocket data message carries exactly one serialized ITMP message. For example, a root DESCRIBE with request ID 126 has these two representations.
 
-* "itmp.json"
-* "itmp.cbor"
+| Subprotocol | WebSocket data message type | Message payload |
+| --- | --- | --- |
+| `itmp.json` | Text (UTF-8) | `[6,126,""]` |
+| `itmp.cbor` | Binary | `83 06 18 7E 60` (hex) |
 
-With "itmp.json", _all_ WebSocket messages MUST BE of type *text* (UTF8 encoded payload) and use the JSON message serialization.
-With "itmp.cbor", _all_ WebSocket messages MUST BE of type *binary* and use the CBOR message serialization.
+Both peers MUST use the corresponding data message type throughout the connection. The WebSocket layer reassembles fragmented messages and handles Ping, Pong and Close control frames. ITMP processes the complete data message. In session mode the client starts with CONNECT (Section 7.1). An Advanced Profile may define a separate batched mode. [RFC 6455, fragmentation and control frames](https://datatracker.ietf.org/doc/html/rfc6455#section-5.4)
+
 To avoid incompatibilities merely due to naming conflicts with WebSocket subprotocol identifiers, implementers SHOULD register identifiers for additional serialization formats with the official WebSocket subprotocol registry.
 
 #### 5.3.2. Transport and Session Lifetime
 
 ITMP implementations MAY choose to tie the lifetime of the underlying transport connection for a ITMP connection to that of a ITMP session, i.e. establish a new transport-layer connection as part of each new session establishment. They MAY equally choose to allow re-use of a transport connection, allowing subsequent ITMP sessions to be established using the same transport connection.
 Sections 7.1 and 7.2 describe how a session opens and closes on the transport.
+
+#### 5.3.3. Serial Port Transport
+
+Each serial frame carries one CBOR-encoded ITMP message (Section 5.2.2). Configure both ends for the same baud rate and line settings so that all octet values pass transparently. For example, a UART can use eight data bits, no parity, one stop bit (8N1) and disabled software flow control.
+
+After unstuffing, the first octet is the device's address, unique on that bus. The controller uses it as the destination. The device uses the same value as the source in replies and EVENTs. Each device accepts frames for its configured address, and the controller identifies the peer by port and address. Realm routing addresses, when present, are encoded inside the ITMP message (Section 6.3). When using older adapters that write the address byte verbatim, leave `0x7D` and `0x7E` unassigned.
+
+The wire format below uses `||` for byte concatenation. `payload` is the serialized message.
+
+```itmp
+0x7E || stuff(address || payload || crc8) || 0x7E
+```
+
+1. Compute CRC-8 over the unescaped address and payload. Start at `0xFF`, XOR each octet into the register, then shift right eight times per octet. After each shift whose outgoing bit was one, XOR the register with `0x8C` (the reflected form of polynomial `0x31`). Append the resulting one-byte register value directly.
+2. Escape the address, payload and CRC using HDLC byte stuffing. Encode `0x7E` as `7D 5E` and `0x7D` as `7D 5D`. Copy every other octet verbatim. Enclose the result between two `0x7E` flags. [RFC 1662, octet transparency](https://datatracker.ietf.org/doc/html/rfc1662#section-4.2)
+
+For example, the DESCRIBE `[6,126,""]` sent to device `0x46` has CRC `0x7D` over `46 83 06 18 7E 60`. The payload byte `0x7E` and the CRC both require escaping. The complete frame on the wire is
+
+```hex
+7E 46 83 06 18 7D 5E 60 7D 5D 7E
+```
+
+On receive, synchronize at a flag and retain partial frames and pending escapes across reads. A raw `0x7E` closes the current frame and can also open the next one. Ignore empty frames between flags. Reverse each escape by XORing the following octet with `0x20`. Discard an incomplete or oversized frame, a frame ending in a pending escape, or one whose CRC over the unescaped address, payload and received CRC is nonzero. Resume at the next frame boundary. For a valid frame, remove the address and CRC and decode the entire payload as one ITMP message.
+
+On a half-duplex bus, schedule one transmitter at a time and allow devices to send asynchronous EVENTs as well as replies. CRC-8 checks individual frames. The underlying link must recover lost frames in order or report transport failure for the affected session (Sections 3 and 7.2).
 
 ## 6. Messages
 
