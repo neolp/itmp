@@ -138,20 +138,20 @@ ITMP needs to identify the following persistent resources:
 1. Topics
 2. Procedures
 3. Interfaces
+4. Catalogue branches
 
 These are identified in ITMP using Uniform Resource Identifiers (URIs) [RFC3986] that MUST be Unicode strings.
 When using JSON as ITMP serialization format, URIs (as other strings) are transmitted in UTF-8 [RFC3629] encoding.
 _Examples_
 "com.myapp.mytopic1"
 "com.myapp.myprocedure1"
-The URIs are understood to form a single, global, hierarchical namespace for ITMP.
-The namespace is unified for topics and procedures - these different resource types do NOT have separate namespaces.
+These URIs form a single, global, hierarchical namespace.
 To avoid resource naming conflicts, the package naming convention from Java is used, where URIs SHOULD begin with (reversed) domain names owned by the organization defining the URI.
 
 ##### 5.1.1.1. Relaxed/Loose URIs
 
 URI components (the parts between two "."s, the head part up to the first ".", the tail part after the last ".") MUST NOT contain a ".", "#" or whitespace characters and MUST NOT be empty (zero-length strings), except for whole URI that can be an empty string.
-Dots separate URI components. The character "#" is reserved for subscription filters (Section 9.2). Canonical topic and procedure URIs MUST NOT contain `@`, the alias delimiter in DESCRIBE. The following expression checks the URI syntax shared by topics and procedures. Topic names also reserve `+` and `*` for filters (Section 9.1). The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
+Dots separate URI components. The character "#" is reserved for subscription filters (Section 9.2). Canonical topic, procedure and branch URIs MUST NOT contain `@`, the alias delimiter in DESCRIBE. The following expression checks their shared URI syntax. Topic names also reserve `+` and `*` for filters (Section 9.1). The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
 
 ```regexp
 loose URI check disallowing empty URI components
@@ -217,9 +217,9 @@ The following is a complete list of usage of IDs in the three categories for all
 
 #### 5.1.3. Numeric resource aliases
 
-A node MAY assign one integer alias to a procedure or a concrete event topic, including a subtree root used as an EVENT topic. It advertises the alias to a peer only when that peer requests it with `"aliases": true` in DESCRIBE. The alias follows the canonical URI in the returned member name, for example `some_event@4`. An alias used as the entire resource field is an integer, for example `4`. Inside a subtree selector, `@` followed by decimal digits identifies the root by alias (Section 9.3.3). The canonical URI `"some_event"` always remains valid. Aliases use the ID range in Section 5.1.2, including zero, independently of catalogue order.
+A node MAY assign one integer alias to a procedure, a concrete event topic or a catalogue branch. It advertises the alias to a peer only when that peer requests it with `"aliases": true` in DESCRIBE. The alias follows the member name, for example `some_event@4!` or `limits@12.`. In a child listing it identifies the canonical URI obtained by joining the parent path and the local name (Section 8.1). An alias used as the entire resource field is an integer, for example `4`. Inside a subtree selector, `@` followed by decimal digits identifies the root by alias (Section 9.3.3). The canonical URI `"some_event"` always remains valid. Aliases use the ID range in Section 5.1.2, including zero, independently of catalogue order.
 
-Each peer owns its catalogue. Within that catalogue, aliases MUST be unique across procedures and topics. Once advertised, each URI-to-alias mapping stays fixed for the lifetime of the session in its Realm. A peer learns the mapping from the owner's successful DESCRIBE reply (Section 8.1.2) and discards it when the session or sessionless binding ends.
+Each peer owns its catalogue. Within that catalogue, each alias MUST identify a unique URI across all levels and member kinds. Once advertised, each URI-to-alias mapping stays fixed for the lifetime of the session in its Realm. A peer learns the mapping from the owner's successful DESCRIBE reply (Section 8.1.2) and discards it when the session or sessionless binding ends.
 
 DESCRIBE, CALL and SUBSCRIBE use resource aliases from the receiver's catalogue. EVENT and PUBLISH use topic aliases from the sender's catalogue. A Router resolves an incoming alias to its canonical URI before routing, authorization or filter matching. When delivering to a Subscriber, it uses the address form chosen by that subscription and the alias mapping for that link (Section 9.4.1). When relaying discovery results, it applies the requesting peer's `aliases` option and uses its own catalogue for the mappings. An unknown alias yields ERROR 404 for a request expecting a reply. A receiver silently discards an EVENT carrying an unknown alias.
 
@@ -365,7 +365,7 @@ The responder uses RESULT (9) unless it knows the requester accepts the specific
 
 A routed message may begin with a destination address and then an optional source address, followed by the integer message type. Addresses are text strings, or byte strings in CBOR, scoped to the Realm. A Router resolves the destination within that Realm and binds the source to the sending peer.
 
-For an unaddressed CALL, the Dealer resolves the URI within the Caller's Realm. Known event topics follow the polling rules in Section 10.2.1. For procedures, the Dealer may use a configured URI-to-Callee binding or discover procedures by sending DESCRIBE with the empty URI to a Callee and indexing the names in its reply (Section 8.1). An unknown URI returns 404. Multiple matching Callees without a configured selection return 409. Bindings learned from a session expire when that session closes.
+For an unaddressed CALL, the Dealer resolves the URI within the Caller's Realm. Known event topics follow the polling rules in Section 10.2.1. For procedures, the Dealer may use a configured URI-to-Callee binding or discover procedures by starting at `DESCRIBE ""`, following branch entries and indexing the resulting canonical URIs (Section 8.1). An unknown URI returns 404. Multiple matching Callees without a configured selection return 409. Bindings learned from a session expire when that session closes.
 
 When forwarding a CALL, the Dealer selects an unused request ID on the Callee's session and records both (session, request ID) pairs. It translates RESULT and ERROR on the way back to the Caller. For an extended call (Section 10), it also translates ARGUMENTS and CANCEL toward the Callee and PROGRESS toward the Caller. The forwarded ID stays reserved until the final RESULT or ERROR, or until the Callee's session closes. If the Caller disconnects first, the Dealer discards subsequent replies. If the Callee disconnects first, the Dealer returns ERROR 410 to the Caller.
 
@@ -409,13 +409,13 @@ Sent by a Peer to close an open session. A Peer receiving DISCONNECT sends one D
 
 ##### 6.4.2.1. DESCRIBE and DESCRIPTION
 
-A peer sends DESCRIBE with `""` for the node catalogue, or with an exact URI or known integer alias for one member. `Options.aliases` requests the available numeric aliases in either reply. On a root query, `Options.full` requests full descriptors (Section 8.1.2). For either lookup, `Options.lang` requests a language for the human-readable descriptions (Section 8.1.2.1).
+A peer sends DESCRIBE with `""` for the root, or with a canonical URI or advertised integer alias for a branch, procedure or event. Root and branch lookups list one level of children. `Options.full` requests full descriptions of those children and `Options.aliases` requests available numeric aliases (Section 8.1.2). `Options.lang` selects a language for descriptive text (Section 8.1.2.1).
 
 ```itmp
 [DESCRIBE, Request:id, Topic:uri|alias, Options:dict]
 ```
 
-The responding peer echoes the request ID in DESCRIPTION or RESULT. The description list carries the node catalogue or the requested member descriptor.
+The responding peer echoes the request ID in DESCRIPTION or RESULT. A branch reply contains only its immediate child entries. A root reply starts with the node descriptor, and a leaf reply contains the full descriptor of that leaf (Section 8.1).
 
 ```itmp
 [DESCRIPTION, DESCRIBE.Request:id, description:list, Options:dict]
@@ -546,7 +546,7 @@ The Callee returns ERROR when a CALL fails.
 | 9 | [RESULT, Request:id, ...] | successful reply with the fields defined for the request (Sections 6.2.1 and 10.2.2)
 | | __Description__
 | 6 | [DESCRIBE, Request:id, Topic:uri\|alias, Options:dict] | get description
-| 7 | [DESCRIPTION, DESCRIBE.Request:id, description:list, Options:dict] | return the requested catalogue or member descriptor
+| 7 | [DESCRIPTION, DESCRIBE.Request:id, description:list, Options:dict] | return a one-level listing or a leaf descriptor
 | | __RPC (Basic Profile)__
 | 8 | [CALL, Request:id, Procedure:uri\|alias, Arguments, Options:dict] | call
 |  | __Extended RPC (optional)__
@@ -752,12 +752,37 @@ _Example: A Router "CONNECTED" message._
 
 ### 8.1 Node description
 
-A root DESCRIBE (`""`) returns a list containing the node descriptor followed by one string per member. A short entry contains the canonical URI followed by a kind marker (`&` for a procedure or `!` for an event). When the request sets `"aliases": true`, a member with an assigned alias also includes `@` and its decimal number after the URI. A full descriptor extends that entry with the type signature and any descriptive text. A DESCRIBE for a single member takes its bare URI or its advertised integer and returns a one-element list containing the full descriptor.
+A successful DESCRIBE carries the following list in DESCRIPTION (7) or RESULT (9).
+
+| Target | Contents of the list |
+| --- | --- |
+| Root (`""`) | The node descriptor with its interfaces, followed by its immediate children. |
+| Branch | Only its immediate children. A branch with no visible children returns `[]`. |
+| Leaf (procedure or event) | One full descriptor with its canonical URI, even when requested by alias. |
+
+At the root and at every branch, the responder MUST list each visible immediate child exactly once, in catalogue order. Every intermediate path leading to a visible member appears as a branch of its parent. The responder returns ERROR 404 for an unknown URI or alias.
+
+Each child entry names one URI component relative to its parent. The `.` marker identifies a branch, `&` a procedure and `!` an event. At the root, `motor.` identifies the URI `motor`. Under `motor`, `limits.` identifies `motor.limits`. A client can request any known path directly using its canonical URI (without the marker) or its advertised integer alias. If a branch also exposes a procedure or an event, put `.` before its operation marker in the same entry, as in `status.!`.
+
+In this example the client accepts DESCRIPTION (7). It opens `motor` by name and `motor.limits` by alias. The full entry for `voltage` describes that branch. The client requests `motor.limits.voltage` to discover `max`.
+
+```text
+->[6, 31, ""]
+<-[7, 31, ["drive:Node", "motor."]]
+->[6, 32, "motor", {"aliases":true}]
+<-[7, 32, ["rpm!", "limits@12.", "spare."]]
+->[6, 33, 12, {"full":true,"lang":"en"}]
+<-[7, 33, ["voltage`Voltage limits`.", "reset`Restore defaults`&()"], {"lang":"en"}]
+->[6, 34, "motor.limits.voltage"]
+<-[7, 34, ["max!"]]
+->[6, 35, "motor.spare"]
+<-[7, 35, []]
+```
 
 ```itmp
 <field description> ::= <name> [<description>] <interface>
-                      | <member name> [<description>] ( <func> | <event> )
-<short entry> ::= <member name> ( '&' | '!' )
+                      | <member name> [<description>] ( <func> | <event> | '.' [ <func> | <event> ] )
+<short entry> ::= <member name> ( '&' | '!' | '.' [ '&' | '!' ] )
 <member name> ::= <uri> [ '@' <decimal alias> ]
 <decimal alias> ::= <digit> { <digit> }
 <digit> ::= '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9'
@@ -780,7 +805,7 @@ A root DESCRIBE (`""`) returns a list containing the node descriptor followed by
 <type name> ::= n | num | number | i | int | integer | s | str | string | url | b | bool | f | float | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | d64
 ```
 
-In a DESCRIBE member name, `<uri>` is the nonempty canonical URI (Section 5.1.1). An `@` followed by decimal digits introduces the optional alias before the description or kind marker. Inside a backtick-delimited description, `@` introduces the manufacturer and `#` introduces the unique ID.
+In a DESCRIBE member name, `<uri>` is a single URI component for a child entry or the canonical URI for a direct leaf lookup (Section 5.1.1). An `@` followed by decimal digits introduces the optional alias before the description or kind marker. Inside a backtick-delimited description, `@` introduces the manufacturer and `#` introduces the unique ID.
 
 simple type JSON and CBOR encoded inside array and map denoted by '[]' and '{}'
 
@@ -820,16 +845,17 @@ set &`set servos position` (<u16`srvo1$us[1000..2000]`,u16`servo2$us[1000..2000]
 stat & () <u16`supplyvoltage`,u8`global status`>
 ```
 
-#### 8.1.1. Procedure and event descriptors
+#### 8.1.1. Branch, procedure and event descriptors
 
-For example, the short entry `some_event@4!` can be looked up by the URI `"some_event"` or the integer `4`. DESCRIPTION or RESULT echoes the DESCRIBE request ID and carries a list containing one full descriptor string. An unknown member returns ERROR 404. The signatures below show members without aliases.
+For example, a root entry `some_event@4!` can be looked up by the URI `"some_event"` or the integer `4`. The signatures below omit optional aliases and descriptions.
 
 | Member | Signature | What the client learns |
 | --- | --- | --- |
+| Branch | `name.` | DESCRIBE the branch URI to list its immediate children. |
 | Procedure | `uri&(input)output` | The type inside the parentheses describes CALL.Arguments. The type after them describes the application payload in the final RESULT. Empty parentheses mean no input. An omitted output type means success with no result values. |
-| Event | `topic!payload` | The topic is the exact URI a client can subscribe to. The type after `!` describes the value carried in the `Arguments` of an ordinary EVENT. |
+| Event | `topic!payload` | The resolved topic URI can be used in SUBSCRIBE. The type after `!` describes the value carried in the `Arguments` of an ordinary EVENT. |
 
-The optional backtick-delimited description before the marker explains what the method does or when the source publishes the event. Field annotations can give a label, unit, range or allowed values. The outermost input, output or event type determines the payload shape.
+The optional backtick-delimited description before the marker explains what a branch contains, what a method does or when the source publishes an event. Field annotations can give a label, unit, range or allowed values. The outermost input, output or event type determines the payload shape.
 
 | Declared type | Payload on the wire |
 | --- | --- |
@@ -845,8 +871,10 @@ For an ordinary wildcard subscription, the client selects the descriptor using t
 In this example the client uses an open session to a thermometer that handles both calls and subscriptions. It first reads a value, then subscribes to future measurements.
 
 ```text
-->[6, 1, ""]
-<-[9, 1, ["thermometer:Node", "sensor.read&", "sensor.temperature!"]]
+->[6, 0, ""]
+<-[9, 0, ["thermometer:Node", "sensor."]]
+->[6, 1, "sensor"]
+<-[9, 1, ["read&", "temperature!"]]
 ->[6, 2, "sensor.read"]
 <-[9, 2, ["sensor.read`Read the latest temperature for a channel`&({channel:s})f`Temperature$degC`"]]
 ->[8, 3, "sensor.read", {"channel":"room"}]
@@ -860,9 +888,9 @@ In this example the client uses an open session to a thermometer that handles bo
 
 #### 8.1.2. DESCRIBE options
 
-`Options.full` and `Options.aliases` are independent booleans. Both default to `false` on each DESCRIBE request. A root lookup normally lists short entries. With `"full": true`, each entry expands in place to the descriptor an individual lookup would return with the same `aliases` and `lang` settings. DESCRIPTION and RESULT carry the same list, with the node descriptor first and one string per member in catalogue order. An empty node returns just its node descriptor in either mode.
+`Options.full` and `Options.aliases` are independent booleans. Both default to `false` on each DESCRIBE request. Root and branch lookups list short child entries by default. With `"full": true`, each child entry expands in place with its descriptions and any type signature. Its name stays relative to the parent. Both modes list the same immediate children in the same order. To read a branch's own description or operation signature, request its parent with `"full": true`.
 
-For root and single-member lookups, the responder MUST include the `@<integer>` suffix for each returned member with an assigned alias when `aliases` is `true`. If `aliases` is omitted or `false`, the responder MUST omit all alias suffixes from that reply, including when `full` is `true` or the lookup uses an integer. Members without an assigned alias always omit the suffix. Previously advertised mappings remain valid for that peer until the session or binding ends (Section 5.1.3).
+On root, branch and leaf lookups, the responder MUST include the `@<integer>` suffix for each returned member with an assigned alias when `aliases` is `true`. If `aliases` is omitted or `false`, the responder MUST omit all alias suffixes from that reply, including when `full` is `true` or the lookup uses an integer. Members without an assigned alias always omit the suffix. Previously advertised mappings remain valid for that peer until the session or binding ends (Section 5.1.3).
 
 For example, the client subscribes by URI, then requests aliases. The node advertises method `get_guide` as 1 and topic `some_event` as 4. The client can now look up the event descriptor by number. Its existing subscription still receives `"some_event"` in EVENT.
 
@@ -894,7 +922,7 @@ On a higher-bandwidth link, the client can request all three full descriptors an
 ]]
 ```
 
-An older node ignores options it does not recognize (Section 6.1). If it ignores `aliases`, the client uses the canonical URIs. If the node ignores `full` or returns ERROR 413 because the full reply would exceed the message size limit, the client can request descriptors individually.
+An older node ignores options it does not recognize (Section 6.1). If it ignores `aliases`, the client uses the canonical URIs. If the node ignores `full` or returns ERROR 413 because the full reply would exceed the message size limit, the client can use a short listing and request individual leaf descriptors by URI.
 
 The client calls method 1, ends its URI subscription and subscribes using the integer `4`. That subscription receives `4` in EVENT. The subsequent `+` subscription receives the concrete topic names `"some_event"` and `"notice"`.
 
@@ -918,7 +946,7 @@ The client calls method 1, ends its URI subscription and subscribes using the in
 
 `DESCRIBE.Options.lang` is an optional string containing one well-formed BCP 47 language tag. It applies to that request. Tags can specify a language (`ru`), region (`pt-BR`), script and region (`sr-Latn-RS`), or an orthographic variant (`de-CH-1901`). [BCP 47 language tag syntax](https://datatracker.ietf.org/doc/html/rfc5646#section-2.1)
 
-Localize the human-readable labels and comments in backtick annotations on nodes, procedures, events and the fields of CALL arguments, CALL results and EVENT payloads. Preserve identifiers, URIs, aliases, field keys, types, field order and optional markers across languages. Units, ranges and allowed values keep their wire representations. In a short catalogue, only the node descriptor can contain descriptive text. The `full` and `aliases` options work independently of `lang`.
+Localize the human-readable labels and comments in backtick annotations on nodes, branches, procedures, events and the fields of CALL arguments, CALL results and EVENT payloads. Preserve identifiers, URIs, aliases, field keys, types, field order and optional markers across languages. Units, ranges and allowed values keep their wire representations. When `full` is `false`, only the root node descriptor and direct leaf descriptors can contain descriptive text. The `full` and `aliases` options work independently of `lang`.
 
 A responder supporting `lang` uses case-insensitive RFC 4647 lookup among its available catalogue languages, trying the exact tag and then progressively less specific tags. If the request omits `lang` or no tag matches, use the node's default language. Use the default wording for any missing translation of an individual label or comment. [RFC 4647 lookup](https://datatracker.ietf.org/doc/html/rfc4647#section-3.4)
 
@@ -1083,7 +1111,7 @@ where
 
 "Options" is an optional dictionary. For an ordinary filter, omitting it or sending `{}` requests every matching event as it arrives.
 
-"Topic" is a filter string (Section 9.2) or an advertised integer alias for one exact topic. A URI or ordinary wildcard filter selects delivery by name. An integer selects delivery by alias. A subtree selector is always a string and selects the address form with its root (Section 9.3.3). The Broker resolves aliases for matching and preserves the chosen form for every EVENT. An unknown or unadvertised alias returns ERROR 404. An advertised procedure alias used as an exact topic or subtree root returns ERROR 405.
+"Topic" is a filter string (Section 9.2) or an advertised integer alias for one exact topic. A URI or ordinary wildcard filter selects delivery by name. An integer selects delivery by alias. A subtree selector is always a string and selects the address form with its root (Section 9.3.3). The Broker resolves aliases for matching and preserves the chosen form for every EVENT. An unknown or unadvertised alias returns ERROR 404. An exact alias subscription requires an event topic, and a subtree selector requires a branch. Using a known alias for an incompatible operation returns ERROR 405.
 
 _Example_
 
@@ -1218,7 +1246,7 @@ _Example_
 
 #### 9.3.3. Subtree subscriptions (optional)
 
-A Subscriber requests the current values of selected leaves and subsequent changes by sending a subtree selector as the `Topic` string of SUBSCRIBE (16). The table assumes the node advertised `subroot_path@12!` in response to DESCRIBE with `"aliases": true`.
+A Subscriber requests the current values of selected leaves and subsequent changes by sending a subtree selector as the `Topic` string of SUBSCRIBE (16). The table assumes the node supports subtree subscriptions and advertised the branch `subroot_path@12.` in response to DESCRIBE with `"aliases": true`. The `.` marker lets a client browse the branch on any node, including nodes that only support ordinary subscriptions.
 
 | `SUBSCRIBE.Topic` (string) | Leaves delivered | `EVENT.Topic` |
 | --- | --- | --- |
@@ -1234,7 +1262,7 @@ A Subscriber requests the current values of selected leaves and subsequent chang
 <path> ::= <level> { '.' <level> }
 ```
 
-The root is a literal topic path or `@` followed by the decimal digits of a root alias advertised to this peer (Section 5.1.3). The `@` prefix is valid only at the start of the selector. For example, `12.*` addresses the URI `"12"`, while `@12.*` addresses alias `12`. Each listed path is relative to the resolved root and consists of nonempty, case-sensitive literal topic levels (Section 9.1). Inside the list, `(`, `)` and `,` serve only as delimiters. Whitespace, wildcards within a path, empty items and nested lists are invalid. Path order and repetition do not affect the selection. A leaf is a terminal node with a readable application value.
+Identify the root branch by its literal topic path or by `@` followed by the decimal digits of its advertised alias (Section 5.1.3). The `@` prefix is valid only at the start of the selector. For example, `12.*` addresses the URI `"12"`, while `@12.*` addresses alias `12`. Each listed path is relative to the resolved root and consists of nonempty, case-sensitive literal topic levels (Section 9.1). Inside the list, `(`, `)` and `,` serve only as delimiters. Whitespace, wildcards within a path, empty items and nested lists are invalid. Path order and repetition do not affect the selection. For subtree delivery, a leaf is a terminal node with a readable application value.
 
 ##### Snapshot and updates
 
