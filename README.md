@@ -26,16 +26,18 @@ A Router is a component which implements one or both of the Broker and Dealer ro
 ITMP _Connections_ are established by Clients to a Router. Connections can use any transport which is message-oriented, ordered, reliable and bi-directional, with WebSocket as the default transport.
 ITMP _Sessions_ are established over a ITMP Connection. A ITMP Session is joined to a _Realm_ on a Router. Routing occurs only between ITMP Sessions that have joined the same Realm.
 
-#### 1.3.2. Application Code
+### 1.3. Implementation scope
+
+#### 1.3.1. Application Code
 
 ITMP is designed for application code to run within Clients, i.e. _Peers_ having the roles Callee, Caller, Publisher, and Subscriber.
 Routers, i.e. Peers of the roles Brokers are responsible for *generic call and event routing*. This allows the transparent exchange of Broker implementations without affecting the application and to distribute and deploy application components flexibly.
 
-#### 1.3.3. Language Agnostic
+#### 1.3.2. Language Agnostic
 
 ITMP is language agnostic, i.e. can be implemented in any programming language. At the level of arguments that may be part of a ITMP message, ITMP takes a 'superset of all' approach. ITMP implementations may support features of the implementing language for use in arguments.
 
-#### 1.3.4. Router Implementation Specifics
+#### 1.3.3. Router Implementation Specifics
 
 This specification only deals with the protocol level. Specific ITMP Broker and Dealer implementations may differ in aspects such as support for:
 authentication and authorization schemes,
@@ -97,7 +99,7 @@ The Remote Procedure Call messaging pattern involves peers of two different role
 * Callee
 * Caller
 
-A Caller issues calls to remote procedures by providing the procedure URI and any arguments for the call. The Callee will execute the procedure using the supplied arguments to the call and return the result of the call to the Caller.
+A Caller identifies a procedure by its URI or advertised alias and supplies any arguments. The Callee will execute the procedure using the supplied arguments to the call and return the result of the call to the Caller.
 The Caller and Callee will usually run application code, while the Broker works as a generic router for remote procedure calls decoupling Callers and Callees.
 
 ### 4.3. Publish & Subscribe Roles
@@ -107,7 +109,7 @@ The Publish & Subscribe messaging pattern involves peers of two different roles:
 * Subscriber
 * Publisher
 
-A Publishers publishes events to topics by providing the topic URI and any payload for the event. Subscribers of the topic will receive the event together with the event payload. Subscribers subscribe to topics they are interested.
+A Publisher sends a concrete topic and its event payload. Subscribers receive matching events with the topic URI or its advertised numeric alias (Section 9.4.1).
 
 Broker act both as Publisher for Subscribers and as Subscriber for Publishers at the same time. Brokers route events incoming from Publishers to Subscribers that are subscribed to respective topics.
 
@@ -149,18 +151,18 @@ To avoid resource naming conflicts, the package naming convention from Java is u
 ##### 5.1.1.1. Relaxed/Loose URIs
 
 URI components (the parts between two "."s, the head part up to the first ".", the tail part after the last ".") MUST NOT contain a ".", "#" or whitespace characters and MUST NOT be empty (zero-length strings), except for whole URI that can be an empty string.
-Dots separate URI components. The character "#" is reserved for subscription filters (Section 9.2). The following Python expression checks a nonempty URI. The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
+Dots separate URI components. The character "#" is reserved for subscription filters (Section 9.2). Canonical topic and procedure URIs MUST NOT contain `@`, the alias delimiter in DESCRIBE. The following expression checks the URI syntax shared by topics and procedures. Section 9.1 defines additional topic restrictions. The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
 
 ```regexp
 loose URI check disallowing empty URI components
-pattern = re.compile(r"^([^\s\.#]+\.)*([^\s\.#]+)$")
+pattern = re.compile(r"^([^\s\.#@]+\.)*([^\s\.#@]+)$")
 ```
 
 When empty URI components are allowed (which is the case for specific messages that are part of the Advanced Profile), this following regular expression can be used (shown used in Python):
 
 ```regexp
 loose URI check allowing empty URI components
-pattern = re.compile(r"^(([^\s\.#]+\.)|\.)*([^\s\.#]+)?$")
+pattern = re.compile(r"^(([^\s\.#@]+\.)|\.)*([^\s\.#@]+)?$")
 ```
 
 ##### 5.1.1.2. Strict URIs
@@ -199,11 +201,11 @@ The following is a complete list of usage of IDs in the three categories for all
 
 ##### 5.1.2.1. Global Scope IDs
 
-* "Publication" in the RESULT for PUBLISH
+* "Publication" in PUBLISHED or RESULT for PUBLISH
 
 ##### 5.1.2.2. Router Scope IDs
 
-* "Subscription" in the RESULT for SUBSCRIBE
+* "Subscription" in SUBSCRIBEED or RESULT for SUBSCRIBE
 
 ##### 5.1.2.3. Session Scope IDs
 
@@ -212,6 +214,14 @@ The following is a complete list of usage of IDs in the three categories for all
 * "UNSUBSCRIBE.Request"
 * "CALL.Request"
 * "CONNECT.Request", "DESCRIBE.Request" and "EVENT.Request" (EVENT has no reply)
+
+#### 5.1.3. Numeric resource aliases
+
+A node MAY assign one integer alias to a procedure or a concrete event topic. It advertises the alias to a peer only when that peer requests it with `"aliases": true` in DESCRIBE. The alias follows the canonical URI in the returned member name, for example `some_event@4`. In a message's resource field the alias is the integer `4`. The canonical URI `"some_event"` always remains valid. Aliases use the ID range in Section 5.1.2, including zero, independently of catalogue order.
+
+Each peer owns its catalogue. Within that catalogue, aliases MUST be unique across procedures and topics. Once advertised, each URI-to-alias mapping stays fixed for the lifetime of the session in its Realm. A peer learns the mapping from the owner's successful DESCRIBE reply (Section 8.1.2) and discards it when the session or sessionless binding ends.
+
+DESCRIBE, CALL and SUBSCRIBE select members of the receiver's catalogue. EVENT and PUBLISH identify topics in the sender's catalogue. A Router resolves an incoming alias to its canonical URI before routing, authorization or filter matching. On each outgoing link it uses that link's mapping or the URI. When relaying discovery results, it applies the requesting peer's `aliases` option and uses its own catalogue for the mappings. An unknown alias yields ERROR 404 for a request expecting a reply. A receiver silently discards an EVENT carrying an unknown alias.
 
 ### 5.2. Serializations
 
@@ -270,7 +280,7 @@ To avoid incompatibilities merely due to naming conflicts with WebSocket subprot
 #### 5.3.2. Transport and Session Lifetime
 
 ITMP implementations MAY choose to tie the lifetime of the underlying transport connection for a ITMP connection to that of a ITMP session, i.e. establish a new transport-layer connection as part of each new session establishment. They MAY equally choose to allow re-use of a transport connection, allowing subsequent ITMP sessions to be established using the same transport connection.
-The diagram below illustrates the full transport connection and session lifecycle for an implementation which uses WebSocket over TCP as the transport and allows the re-use of a transport connection.
+Sections 7.1 and 7.2 describe how a session opens and closes on the transport.
 
 ## 6. Messages
 
@@ -280,6 +290,7 @@ An ITMP message body is a list starting with an integer "MessageType". A routed 
 The notation "Element:type" denotes a message element named "Element" of type "type", where "type" is one of
 
 * "uri": a string URI as defined in Section 5.1.1
+* "alias": an advertised integer resource alias as defined in Section 5.1.3. A vertical bar between types indicates either wire form is accepted.
 * "filter": a topic filter string as defined in Section 9.2. The notation "id|filter" accepts either an integer subscription ID or a filter string.
 * "id": an integer ID as defined in Section 5.1.2
 * "integer": a non-negative integer
@@ -293,7 +304,7 @@ The notation "Element:type" denotes a message element named "Element" of type "t
 A "SUBSCRIBE" message has the following format
 
 ```itmp
-[SUBSCRIBE, Request:id, Topic:filter, Options:dict]
+[SUBSCRIBE, Request:id, Topic:filter|alias, Options:dict]
 ```
 
 Here is an example message conforming to the above format
@@ -310,18 +321,32 @@ Some ITMP messages contain "Options:dict" elements. This allows for future exten
 
 Message schemas specify the accepted field types. UNSUBSCRIBE accepts an ID or filter string. The request being answered determines the payload type of RESULT.
 
+#### 6.2.1. Successful replies
+
+For each request below, the responder sends exactly one reply on success. It MAY use the request-specific message type or RESULT (9). Only the message type in the body changes. The request ID, payload, optional Options dictionary and their positions are identical in both forms. For UNSUBSCRIBE, any Options dictionary follows the request ID directly.
+
+| Request | Request-specific type | Example reply | Equivalent RESULT |
+| --- | --- | --- | --- |
+| DESCRIBE (6) | DESCRIPTION (7) | `[7, 40, ["device:Node", "temp!"]]` | `[9, 40, ["device:Node", "temp!"]]` |
+| PUBLISH (14) | PUBLISHED (15) | `[15, 41, 901]` | `[9, 41, 901]` |
+| SUBSCRIBE (16) | SUBSCRIBEED (17) | `[17, 42, 700, {"min_interval_ms": 500}]` | `[9, 42, 700, {"min_interval_ms": 500}]` |
+| UNSUBSCRIBE (18) | UNSUBSCRIBEED (19) | `[19, 43]` | `[9, 43]` |
+
+A requester implementing this specification MUST accept either form. It matches the echoed ID to its outstanding request on the same session or binding. A request-specific reply can complete only the corresponding request type.
+
+The responder uses RESULT (9) unless it knows the requester accepts the specific type. A Router applies the same rule on each outgoing link. If any of these four requests fails, the responder sends ERROR (5). A successful CALL, including a poll of an event topic, uses RESULT (9). EVENT receives no reply.
+
 ### 6.3. Routing
 
 A routed message may begin with a destination address and then an optional source address, followed by the integer message type. Addresses are text strings, or byte strings in CBOR, scoped to the Realm. A Router resolves the destination within that Realm and binds the source to the sending peer.
 
-For an unaddressed CALL, the Dealer resolves the URI within the Caller's Realm. Known event topics follow the polling rules in Section 10.2.1. For procedures, the Dealer may use a configured URI-to-Callee binding or discover procedures by sending DESCRIBE with the empty URI to a Callee and indexing the names in its RESULT (Section 8.1). An unknown URI returns 404. Multiple matching Callees without a configured selection return 409. Bindings learned from a session expire when that session closes.
+For an unaddressed CALL, the Dealer resolves the URI within the Caller's Realm. Known event topics follow the polling rules in Section 10.2.1. For procedures, the Dealer may use a configured URI-to-Callee binding or discover procedures by sending DESCRIBE with the empty URI to a Callee and indexing the names in its reply (Section 8.1). An unknown URI returns 404. Multiple matching Callees without a configured selection return 409. Bindings learned from a session expire when that session closes.
 
 When forwarding a CALL, the Dealer selects an unused request ID on the Callee's session and records both (session, request ID) pairs. It translates RESULT and ERROR on the way back to the Caller. For an extended call (Section 10), it also translates ARGUMENTS and CANCEL toward the Callee and PROGRESS toward the Caller. The forwarded ID stays reserved until the final RESULT or ERROR, or until the Callee's session closes. If the Caller disconnects first, the Dealer discards subsequent replies. If the Callee disconnects first, the Dealer returns ERROR 410 to the Caller.
 
 ### 6.4. Message Definitions
 
-ITMP defines the following messages that are explained in detail in the following sections.
-Messages are mandatory for the roles that use them unless marked optional. PUBLISHED, SUBSCRIBED and UNSUBSCRIBED are names for successful RESULT replies (type 9) to PUBLISH, SUBSCRIBE and UNSUBSCRIBE respectively.
+Messages are mandatory for the roles that use them unless marked optional. Section 6.2.1 defines the two forms of a successful reply to DESCRIBE, PUBLISH, SUBSCRIBE and UNSUBSCRIBE.
 
 #### 6.4.1. Session Lifecycle
 
@@ -347,7 +372,7 @@ Sent by a Server to accept a Client. The ITMP session is now open.
 
 CONNECTED echoes the request ID from CONNECT.
 
-##### 6.4.1.4. DISCONNECT
+##### 6.4.1.3. DISCONNECT
 
 Sent by a Peer to close an open session. A Peer receiving DISCONNECT sends one DISCONNECT reply unless it has already sent DISCONNECT.
 
@@ -355,63 +380,68 @@ Sent by a Peer to close an open session. A Peer receiving DISCONNECT sends one D
 [DISCONNECT, Code:integer, Reason:string, Options:dict]
 ```
 
-#### 6.4.2. Service discovering
+#### 6.4.2. Service discovery
 
-##### 6.4.2.1. DESCRIBE
+##### 6.4.2.1. DESCRIBE and DESCRIPTION
 
-Sent by peer to other peer to get peer/function/event description
-
-```itmp
-[DESCRIBE, Request:id, Topic:uri, Options:dict]
-```
-
-Sent by peer as answer to DESCRIBE message
+A peer sends DESCRIBE with `""` for the node catalogue, or with an exact URI or known integer alias for one member. `Options.aliases` requests the available numeric aliases in either reply. On a root query, `Options.full` independently requests full descriptors (Section 8.1.2).
 
 ```itmp
-[RESULT, Request:id, description:list, Options:dict]
+[DESCRIBE, Request:id, Topic:uri|alias, Options:dict]
 ```
 
-#### 6.4.2. Publish & Subscribe
+The responding peer echoes the request ID in DESCRIPTION or RESULT. The description list carries the node catalogue or the requested member descriptor.
 
-##### 6.4.2.1. EVENT
+```itmp
+[DESCRIPTION, DESCRIBE.Request:id, description:list, Options:dict]
+[RESULT, DESCRIBE.Request:id, description:list, Options:dict]
+```
+
+Section 8.1 defines the descriptor syntax. Section 8.1.1 shows how a client can use a descriptor to build a CALL or decode an EVENT.
+
+#### 6.4.3. Publish & Subscribe
+
+##### 6.4.3.1. EVENT
 
 EVENT delivers a publication without a reply. A receiver silently discards a rejected EVENT (Section 9.4).
 
 ```itmp
-[EVENT, Request:id, Topic:uri, Arguments, Options:dict]
+[EVENT, Request:id, Topic:uri|alias, Arguments, Options:dict]
 ```
 
 For each accepted publication, the Broker evaluates each matching subscription once and applies its delivery options independently (Section 9.3.1). When more than one subscription of the same Subscriber matches, the Broker includes the corresponding ID in `EVENT.Options.subscription` on each delivered copy.
 
-##### 6.4.2.1. PUBLISH
+##### 6.4.3.2. PUBLISH and PUBLISHED
 
-Sent by a Publisher to a Subscriber/Broker to publish an event with acknowledge awaiting.
+A Publisher sends PUBLISH when it needs acknowledgement of a publication.
 
 ```itmp
-[PUBLISH, Request:id, Topic:uri, Arguments, Options:dict]
+[PUBLISH, Request:id, Topic:uri|alias, Arguments, Options:dict]
 ```
 
-Acknowledge sent by a Broker to a Publisher for acknowledged publications.
+The Broker returns the publication ID in PUBLISHED or RESULT.
 
 ```itmp
+[PUBLISHED, PUBLISH.Request:id, Publication:id, Options:dict]
 [RESULT, PUBLISH.Request:id, Publication:id, Options:dict]
 ```
 
-##### 6.4.2.3. SUBSCRIBE
+##### 6.4.3.3. SUBSCRIBE and SUBSCRIBEED
 
 Subscribe request sent by a Subscriber to a Broker to subscribe to a topic.
 
 ```itmp
-[SUBSCRIBE, Request:id, Topic:filter, Options:dict]
+[SUBSCRIBE, Request:id, Topic:filter|alias, Options:dict]
 ```
 
-Subscribe request was accepted.
+The Broker returns the subscription ID in SUBSCRIBEED or RESULT.
 
 ```itmp
+[SUBSCRIBEED, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 [RESULT, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 ```
 
-##### 6.4.2.5. UNSUBSCRIBE
+##### 6.4.3.4. UNSUBSCRIBE and UNSUBSCRIBEED
 
 Unsubscribe request sent by a Subscriber to a Broker to unsubscribe a subscription.
 
@@ -419,23 +449,24 @@ Unsubscribe request sent by a Subscriber to a Broker to unsubscribe a subscripti
 [UNSUBSCRIBE, Request:id, Subscription:id|filter, Options:dict]
 ```
 
-Acknowledge sent by a Broker to a Subscriber to acknowledge a unsubscription.
+The Broker confirms removal with UNSUBSCRIBEED or RESULT. The reply carries the original request ID and optional Options.
 
 ```itmp
+[UNSUBSCRIBEED, UNSUBSCRIBE.Request:id, Options:dict]
 [RESULT, UNSUBSCRIBE.Request:id, Options:dict]
 ```
 
-#### 6.4.3. Remote Procedure Calls
+#### 6.4.4. Remote Procedure Calls
 
-##### 6.4.3.1. CALL
+##### 6.4.4.1. CALL
 
 Call as originally issued by the Caller.
 
 ```itmp
-[CALL, Request:id, Procedure:uri, Arguments, Options:dict]
+[CALL, Request:id, Procedure:uri|alias, Arguments, Options:dict]
 ```
 
-##### 6.4.3.2. ARGUMENTS
+##### 6.4.4.2. ARGUMENTS
 
 The Caller sends additional input to the Callee in data chunks. The shorter form marks the end of input.
 
@@ -444,7 +475,7 @@ The Caller sends additional input to the Callee in data chunks. The shorter form
 [ARGUMENTS, CALL.Request:id, Sequence:integer]
 ```
 
-##### 6.4.3.2. PROGRESS
+##### 6.4.4.3. PROGRESS
 
 Result of a call progress returned to Caller during call execution.
 
@@ -452,7 +483,7 @@ Result of a call progress returned to Caller during call execution.
 [PROGRESS, CALL.Request:id, Sequence:integer, Result, Options:dict]
 ```
 
-##### 6.4.3.2. CANCEL
+##### 6.4.4.4. CANCEL
 
 Cancel the previously called function.
 
@@ -460,23 +491,23 @@ Cancel the previously called function.
 [CANCEL, CALL.Request:id, Options:dict]
 ```
 
-##### 6.4.3.2. RESULT
+##### 6.4.4.5. RESULT
 
-Result of a call as returned to Caller.
+RESULT carries the final successful reply to a CALL. Section 6.2.1 describes its use for other requests.
 
 ```itmp
 [RESULT, CALL.Request:id, Result, Options:dict]
 ```
 
-##### 6.4.3.2. ERROR
+##### 6.4.4.6. ERROR
 
-Result of a call as returned to Caller if the error occur during call execution.
+The Callee returns ERROR when a CALL fails.
 
 ```itmp
-[ERROR, CALL.Request:id, error code:integer, TextError:string, Options:dict]`
+[ERROR, CALL.Request:id, Code:integer, Reason:string, Options:dict]
 ```
 
-#### 6.4.4. List of all messages and codes
+### 6.5. List of all messages and codes
 
 | code | Format | desc |
 | ---- | ----------- | -------- |
@@ -487,25 +518,29 @@ Result of a call as returned to Caller if the error occur during call execution.
 | | __Error__
 | 5 | [ERROR, Request:id, Code:integer, Reason:string, Options:dict] | error notification
 | | __Result__
-| 9 | [RESULT, Request:id, Result, Options:dict] | response notification
+| 9 | [RESULT, Request:id, ...] | successful reply with the fields defined for the request (Sections 6.2.1 and 10.2.2)
 | | __Description__
-| 6 | [DESCRIBE, Request:id, Topic:uri, Options:dict] | get description
+| 6 | [DESCRIBE, Request:id, Topic:uri\|alias, Options:dict] | get description
+| 7 | [DESCRIPTION, DESCRIBE.Request:id, description:list, Options:dict] | return the requested catalogue or member descriptor
 | | __RPC (Basic Profile)__
-| 8 | [CALL, Request:id, Procedure:uri, Arguments, Options:dict] | call
+| 8 | [CALL, Request:id, Procedure:uri\|alias, Arguments, Options:dict] | call
 |  | __Extended RPC (optional)__
 | 10 | [ARGUMENTS, CALL.Request:id, Sequence:integer, Arguments, Options:dict] | additional arguments for call
 | 11 | [PROGRESS, CALL.Request:id, Sequence:integer, Result, Options:dict] | call in progress
 | 12 | [CANCEL, CALL.Request:id, Options:dict] | call cancel
 | | __publish__
-| 13 | [EVENT, Request:id, Topic:uri, Arguments, Options:dict] | event
-| 14 | [PUBLISH, Request:id, Topic:uri, Arguments, Options:dict] | event with acknowledge awaiting
+| 13 | [EVENT, Request:id, Topic:uri\|alias, Arguments, Options:dict] | event
+| 14 | [PUBLISH, Request:id, Topic:uri\|alias, Arguments, Options:dict] | publish with acknowledgement
+| 15 | [PUBLISHED, PUBLISH.Request:id, Publication:id, Options:dict] | acknowledge publication
 | | __subscribe__
-| 16 | [SUBSCRIBE, Request:id, Topic:filter, Options:dict] | subscribe
+| 16 | [SUBSCRIBE, Request:id, Topic:filter\|alias, Options:dict] | subscribe
+| 17 | [SUBSCRIBEED, SUBSCRIBE.Request:id, Subscription:id, Options:dict] | acknowledge subscription
 | 18 | [UNSUBSCRIBE, Request:id, Subscription:id\|filter, Options:dict] | unsubscribe
+| 19 | [UNSUBSCRIBEED, UNSUBSCRIBE.Request:id, Options:dict] | acknowledge unsubscription
 
 ### 6.6. Extension Messages
 
-ITMP uses type codes from the core range [0, 18]. Implementations MAY define and use implementation specific messages with message type codes from the extension message range [35, 255]. For example, a router MAY implement router-to-router communication by using extension messages.
+ITMP uses type codes from the core range [0, 19]. Implementations MAY define and use implementation specific messages with message type codes from the extension message range [35, 255]. For example, a router MAY implement router-to-router communication by using extension messages.
 
 ### 6.7. Empty Options
 
@@ -513,30 +548,30 @@ A trailing Options dictionary is optional. Receivers MUST accept either an omitt
 E.g. a "CALL" message
 
 ```itmp
-[CALL, Request:id, Procedure:uri, Arguments, Options:dict]
+[CALL, Request:id, Procedure:uri|alias, Arguments, Options:dict]
 ```
 
 where " Options == {}" SHOULD be avoided, and instead
 
 ```itmp
-[CALL, Request:id, Procedure:uri, Arguments]
+[CALL, Request:id, Procedure:uri|alias, Arguments]
 ```
 
 SHOULD be sent.
 
-### 6.7. Empty Arguments
+### 6.8. Empty Arguments
 
 Senders SHOULD omit an empty Arguments list when Options is empty, except in an ARGUMENTS stream. A sender MUST preserve an explicit empty list or dictionary in a data chunk. Only the three-element ARGUMENTS message ends the input stream.
 E.g. a "CALL" message
 
 ```itmp
-[CALL, Request:id, Procedure:uri, Arguments]
+[CALL, Request:id, Procedure:uri|alias, Arguments]
 ```
 
 where "Arguments == []" SHOULD be avoided, and instead
 
 ```itmp
-[CALL, Request:id, Procedure:uri]
+[CALL, Request:id, Procedure:uri|alias]
 ```
 
 SHOULD be sent.
@@ -692,15 +727,19 @@ _Example: A Router "CONNECTED" message._
 
 ### 8.1 Node description
 
-A root DESCRIBE (`""`) returns a list containing the node descriptor followed by its member names. A procedure name ends in `&` and an event name ends in `!`. A DESCRIBE for the name without the suffix returns its full descriptor.
+A root DESCRIBE (`""`) returns a list containing the node descriptor followed by one string per member. A short entry contains the canonical URI followed by a kind marker (`&` for a procedure or `!` for an event). When the request sets `"aliases": true`, a member with an assigned alias also includes `@` and its decimal number after the URI. A full descriptor extends that entry with the type signature and any descriptive text. A DESCRIBE for a single member takes its bare URI or its advertised integer and returns a one-element list containing the full descriptor.
 
 ```itmp
-<field description> ::= <name> [<description>] <signature>
+<field description> ::= <name> [<description>] <interface>
+                      | <member name> [<description>] ( <func> | <event> )
+<short entry> ::= <member name> ( '&' | '!' )
+<member name> ::= <uri> [ '@' <decimal alias> ]
+<decimal alias> ::= <digit> { <digit> }
+<digit> ::= '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9'
 <name> ::= string
-<signature> ::= <interface> | <func> | <event>
 <interface> ::= ':' [ <name> { ',' <name> } ]
 <func> ::= '&' [<description>] '(' [<argument type>] ')' [ [':'] <return type> ]
-<event> ::= '!' [<description>]<type>
+<event> ::= '!' [<description>] ( <type> | '[]' )
 <return type> ::= <type>
 <argument type> ::= <type>
 <type> ::= <simple type> | '['<type list>']' | '<'<type list>'>' | '{' <name> [ '?' ] ':' <type> { ',' <name> [ '?' ] ':' <type> } '}'
@@ -713,8 +752,10 @@ A root DESCRIBE (`""`) returns a list containing the node descriptor followed by
 <variants> ::= '<' <value> [ , <value> ] '>' | '[' <minimum> '..' <maximum> ']'
 <manufacturer> ::= '@' string
 <comments> ::= '/' string
-<type name> ::= n | num | number | i | int | integer | s | str | string | b | bool | f | float | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | d64
+<type name> ::= n | num | number | i | int | integer | s | str | string | url | b | bool | f | float | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | d64
 ```
+
+In a DESCRIBE member name, `<uri>` is the nonempty canonical URI (Section 5.1.1). An `@` followed by decimal digits introduces the optional alias before the description or kind marker. Inside a backtick-delimited description, `@` introduces the manufacturer and `#` introduces the unique ID.
 
 simple type JSON and CBOR encoded inside array and map denoted by '[]' and '{}'
 
@@ -722,6 +763,7 @@ simple type JSON and CBOR encoded inside array and map denoted by '[]' and '{}'
 * i,int,integer - integer number
 * f,float - floating point number
 * s,str,string - UTF-8 string
+* url - an absolute application URL including its scheme, such as `https://example.org/display/guide`. Encode it as a JSON string or a CBOR text string. A top-level `url` uses the same one-element positional list as `s`.
 * b, bool - boolean value
 
 Angle brackets (`<...>`) denote a sequence of fixed-width values packed in declaration order, with no padding. Multi-byte values use little-endian byte order. Signed integers use two's complement and floating-point values use the IEEE 754 formats listed below.
@@ -753,13 +795,104 @@ set &`set servos position` (<u16`srvo1$us[1000..2000]`,u16`servo2$us[1000..2000]
 stat & () <u16`supplyvoltage`,u8`global status`>
 ```
 
+#### 8.1.1. Procedure and event descriptors
+
+For example, the short entry `some_event@4!` can be looked up by the URI `"some_event"` or the integer `4`. DESCRIPTION or RESULT echoes the DESCRIBE request ID and carries a list containing one full descriptor string. An unknown member returns ERROR 404. The signatures below show members without aliases.
+
+| Member | Signature | What the client learns |
+| --- | --- | --- |
+| Procedure | `uri&(input)output` | The type inside the parentheses describes CALL.Arguments. The type after them describes the application payload in the final RESULT. Empty parentheses mean no input. An omitted output type means success with no result values. |
+| Event | `topic!payload` | The topic is the exact URI a client can subscribe to. The type after `!` describes EVENT.Arguments. |
+
+The optional backtick-delimited description before the marker explains what the method does or when the source publishes the event. Field annotations can give a label, unit, range or allowed values. The outermost input, output or event type determines the payload shape.
+
+| Declared type | Payload on the wire |
+| --- | --- |
+| `f` | One positional value, for example `[21.5]`. |
+| `[s,f]` | A positional list in declaration order, for example `["room",21.5]`. |
+| `{channel:s,value:f,quality?:s}` | A dictionary with the declared keys. The sender may omit `quality`. For example, `{"channel":"room","value":21.5}` is valid. |
+| `<u16>` | One positional element containing the packed bytes. For the value 1, JSON carries `["AQA="]` and CBOR carries an array containing the byte string `01 00`. |
+
+For an event with no payload, use `topic![]` as the full descriptor. In messages with an application payload, the omission rules in Section 6.8 apply. If Options follow an empty application payload, keep `[]` in the payload slot.
+
+For a wildcard subscription, the client selects the descriptor using the concrete topic in each EVENT, matching an integer to the alias in the advertised member name. Delivery controls such as `min_interval_ms` belong in SUBSCRIBE.Options. The successful SUBSCRIBE reply returns the subscription ID and echoes the controls the receiver accepted.
+
+In this example the client uses an open session to a thermometer that handles both calls and subscriptions. It first reads a value, then subscribes to future measurements.
+
+```text
+->[6, 1, ""]
+<-[9, 1, ["thermometer:Node", "sensor.read&", "sensor.temperature!"]]
+->[6, 2, "sensor.read"]
+<-[9, 2, ["sensor.read`Read the latest temperature for a channel`&({channel:s})f`Temperature$degC`"]]
+->[8, 3, "sensor.read", {"channel":"room"}]
+<-[9, 3, [21.5]]
+->[6, 4, "sensor.temperature"]
+<-[9, 4, ["sensor.temperature`Emitted after each measurement`!{channel:s,value:f`Temperature$degC`,quality?:s}"]]
+->[16, 5, "sensor.temperature", {"min_interval_ms":1000}]
+<-[9, 5, 5233, {"min_interval_ms":1000}]
+<-[13, 80, "sensor.temperature", {"channel":"room","value":21.7}]
+```
+
+#### 8.1.2. DESCRIBE options
+
+`Options.full` and `Options.aliases` are independent booleans. Both default to `false` on each DESCRIBE request. A root lookup normally lists short entries. With `"full": true`, each entry expands in place to the descriptor an individual lookup would return with the same `aliases` setting. DESCRIPTION and RESULT carry the same list, with the node descriptor first and one string per member in catalogue order. An empty node returns just its node descriptor in either mode.
+
+For root and single-member lookups, the responder MUST include the `@<integer>` suffix for each returned member with an assigned alias when `aliases` is `true`. If `aliases` is omitted or `false`, the responder MUST omit all alias suffixes from that reply, including when `full` is `true` or the lookup uses an integer. Members without an assigned alias always omit the suffix. Previously advertised mappings remain valid for that peer until the session or binding ends (Section 5.1.3).
+
+For example, the client first requests the default catalogue, subscribes by URI and receives `"some_event"` in EVENT. It then requests aliases. The node advertises method `get_guide` as 1 and topic `some_event` as 4, so the client can look up the event descriptor by number.
+
+```text
+->[6, 16, ""]
+<-[9, 16, ["display:Node", "get_guide&", "some_event!", "notice!"]]
+->[16, 17, "some_event"]
+<-[9, 17, 700]
+<-[13, 79, "some_event", {"channel":"room"}]
+->[6, 18, "", {"aliases": true}]
+<-[9, 18, ["display:Node", "get_guide@1&", "some_event@4!", "notice!"]]
+->[6, 19, 4]
+<-[9, 19, ["some_event`Emitted whenever a reading is ready`!{channel:s,quality?:s}"]]
+```
+
+On a higher-bandwidth link, the client can request all three full descriptors and their available aliases in a single exchange. In this example the node knows the client accepts DESCRIPTION (7).
+
+```json
+[6, 20, "", {"full": true, "aliases": true}]
+```
+
+```json
+[7, 20, [
+  "display:Node",
+  "get_guide@1`Return the user guide URL`&()url",
+  "some_event@4`Emitted whenever a reading is ready`!{channel:s,quality?:s}",
+  "notice`Emitted when a notice is posted`!s"
+]]
+```
+
+An older node ignores options it does not recognize (Section 6.1). If it ignores `aliases`, the client uses the canonical URIs. If the node ignores `full` or returns ERROR 413 because the full reply would exceed the message size limit, the client can request descriptors individually.
+
+The client calls method 1 and repeats its subscription by alias 4, receiving the same subscription ID. It unsubscribes using that ID, then subscribes with a wildcard. Events on `some_event` now carry 4 in either case. Events on `notice` carry the string URI because the topic has no alias.
+
+```text
+->[8, 21, 1]
+<-[9, 21, ["https://example.org/display/guide"]]
+->[16, 22, 4]
+<-[9, 22, 700]
+<-[13, 80, 4, {"channel":"room","quality":"good"}]
+->[18, 23, 700]
+<-[9, 23]
+->[16, 24, "+"]
+<-[9, 24, 701]
+<-[13, 81, 4, {"channel":"hall"}]
+<-[13, 82, "notice", ["Ready"]]
+```
+
 ## 9. Publish and Subscribe
 
-Publish & Subscribe messages are mandatory for the respective roles. The subscription delivery options in Section 9.3.1 are optional.
+Publish & Subscribe operations are mandatory for the respective roles. Section 6.2.1 defines the allowed success replies. The subscription delivery options in Section 9.3.1 are optional.
 
 ### 9.1. Topics
 
-A topic is a nonempty, case-sensitive URI (Section 5.1.1) consisting of one or more nonempty levels separated by dots. A topic name MUST NOT contain whitespace, `+` or `#`.
+A topic's canonical name is a nonempty, case-sensitive URI (Section 5.1.1) consisting of one or more nonempty levels separated by dots. A topic name MUST NOT contain whitespace, `+`, `#` or `@`. A concrete topic may also have an advertised numeric alias (Section 5.1.3).
 
 In comparison to a message queue a topic is very lightweight. There is no need for a client to create the desired topic before publishing or subscribing to it, because a broker accepts each valid topic without any prior initialization.
 
@@ -820,6 +953,7 @@ Topic string 	| ITMP subscribe |	ITMP publish
 +.+ |	Yes |	No
 topic# |	No |	No
 topic+ |	No |	No
+`topic@4` | No | No
 topic.# |	Yes |	No
 topic.+ |	Yes |	No
 topic## |	No |	No
@@ -844,7 +978,7 @@ top+ic |	No |	No
 
 ##### Keep the topic short and concise
 
-Each topic will be included in every message it is used in, so you should think about making them short and concise. When it comes to small devices, each byte counts and makes really a difference.
+Messages carry the topic URI whenever a shared alias is unavailable. Short names reduce the size of those messages.
 
 ##### Use only ASCII characters, avoid non printable characters
 
@@ -864,7 +998,7 @@ Topics are a flexible concept and there is no need to preallocate them in any ki
 
 ##### Use specific topics, instead of general ones
 
-When naming topics it is important not to use them like a queue, for example using only one topic for all messages is a anti pattern. You should use as specific topics as possible. So if you have three sensors in your living room, you should use topics myhome.livingroom.temperature, myhome.livingroom.brightness and myhome.livingroom.humidity, instead of sending all values over myhome.livingroom. Also this enables you to use other ITMP features like retained messages, which we cover in one of the next posts.
+When naming topics it is important not to use them like a queue, for example using only one topic for all messages is a anti pattern. You should use as specific topics as possible. So if you have three sensors in your living room, you should use topics myhome.livingroom.temperature, myhome.livingroom.brightness and myhome.livingroom.humidity, instead of sending all values over myhome.livingroom. A client can poll each topic for its latest available value (Section 10.2.1).
 
 ### 9.3. Subscribing and Unsubscribing
 
@@ -872,8 +1006,9 @@ The message flow between Clients implementing the role of Subscriber and Routers
 
 1. "SUBSCRIBE"
 2. "UNSUBSCRIBE"
-3. "RESULT"
-4. "ERROR"
+3. "SUBSCRIBEED" or "RESULT" for a successful subscription
+4. "UNSUBSCRIBEED" or "RESULT" for a successful unsubscription
+5. "ERROR"
 
 A Subscriber may subscribe to zero, one or more topics, and a Publisher publishes to topics without knowledge of subscribers.
 After the Broker accepts SUBSCRIBE, the Subscriber receives matching future events asynchronously, subject to the accepted delivery options.
@@ -885,7 +1020,7 @@ A Subscriber may attach several local handlers to one subscription.
 A Subscriber communicates its interest in a topic to a Broker by sending a "SUBSCRIBE" message:
 
 ```itmp
-[SUBSCRIBE, Request:id, Topic:filter, Options:dict]
+[SUBSCRIBE, Request:id, Topic:filter|alias, Options:dict]
 ```
 
 where
@@ -894,7 +1029,7 @@ where
 
 "Options" is an optional dictionary. Omitting it or sending `{}` requests every matching event as it arrives.
 
-"Topic" MUST be a subscription filter as defined in Section 9.2.
+"Topic" is a filter string (Section 9.2) or an alias advertised by the receiver for one concrete topic. Wildcard filters use the string form. The Broker matches the resolved URI and returns the same subscription ID for URI and alias subscriptions with the same effective options. After a successful subscription by alias, matching EVENTs carry that integer (Section 9.4.1). A known procedure alias used as a subscription target returns ERROR 405.
 
 _Example_
 
@@ -902,9 +1037,10 @@ _Example_
 [16, 713845233, "com.myapp.mytopic1", {}]
 ```
 
-The Broker returns RESULT on success or ERROR on rejection. A successful reply has the following form.
+The Broker returns SUBSCRIBEED or RESULT on success, or ERROR on rejection.
 
 ```itmp
+[SUBSCRIBEED, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 [RESULT, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 ```
 
@@ -929,11 +1065,11 @@ A repeated SUBSCRIBE from the same session for the same filter and effective opt
 | `min_interval_ms` | Non-negative integer, default `0` | Minimum time in milliseconds between two EVENT sends for the same subscription and concrete topic. Zero allows immediate delivery. |
 | `changes_only` | Boolean, default `false` | Send the first matching payload and subsequently send only changes from the last payload delivered for that topic. |
 
-The Broker, or the Publisher accepting SUBSCRIBE on a direct link, sends the first matching event for each concrete topic as soon as it arrives after the subscription RESULT. It measures the interval from its last send on a monotonic clock. An event arriving after the interval is eligible immediately. During the interval the sender keeps only the newest pending event for that topic. At expiry it sends the pending event unless `changes_only` suppresses it. An idle topic produces no events. A wildcard subscription keeps independent intervals for its matching topics.
+The Broker, or the Publisher accepting SUBSCRIBE on a direct link, sends the first matching event for each concrete topic as soon as it arrives after the successful SUBSCRIBE reply. It measures the interval from its last send on a monotonic clock. An event arriving after the interval is eligible immediately. During the interval the sender keeps only the newest pending event for that topic. At expiry it sends the pending event unless `changes_only` suppresses it. An idle topic produces no events. A wildcard subscription keeps independent intervals for its matching topics.
 
 When both options apply, compare the newest payload with the last delivered payload at send time. A suppressed event leaves the time of the last send unchanged. Compare decoded Arguments recursively by value and type, with numbers compared by value, lists in order and dictionaries independent of key order. Omitted Arguments are equivalent to an empty list. Event IDs and Options are excluded from the comparison.
 
-The Broker MUST echo each requested delivery option it applies, with its exact value, in the trailing Options of RESULT. Unsupported options are ignored and omitted from the reply under Section 6.1. An absent echo gives the Subscriber no guarantee for that option. For a supported option the Broker returns ERROR 420 for a wrong type, 400 for a negative interval, or 406 if it cannot honor an otherwise valid value. On error it leaves existing subscriptions unchanged.
+The Broker MUST echo each requested delivery option it applies, with its exact value, in the trailing Options of SUBSCRIBEED or RESULT. Unsupported options are ignored and omitted from the reply under Section 6.1. An absent echo gives the Subscriber no guarantee for that option. For a supported option the Broker returns ERROR 420 for a wrong type, 400 for a negative interval, or 406 if it cannot honor an otherwise valid value. On error it leaves existing subscriptions unchanged.
 
 For an interval of `N > 0` milliseconds the rate limit is `1000 / N` events per second per topic. In this example the Subscriber requests at most two temperature updates per second and suppresses unchanged readings.
 
@@ -969,7 +1105,7 @@ _Example_
 [5, 713845233, 401, "not authorized"]
 ```
 
-#### 9.3.4. UNSUBSCRIBE
+#### 9.3.2. UNSUBSCRIBE
 
 When a Subscriber is no longer interested in receiving events for a subscription it sends an "UNSUBSCRIBE" message
 
@@ -981,7 +1117,7 @@ where
 
 "Request" is the Subscriber's request ID (Section 5.1.2).
 
-"Subscription" is the ID returned by SUBSCRIBE, or the exact filter string originally submitted. For example, `[18, 42, 5233]` removes the subscription in Section 9.3.1. The Broker looks only at the requesting session. A filter identifying multiple subscriptions returns ERROR 409 and removes none. An unknown ID or filter returns ERROR 404.
+"Subscription" is the ID returned by SUBSCRIBE, or the original filter string (the resolved URI for an alias subscription). An integer in UNSUBSCRIBE always selects a subscription ID. For example, `[18, 42, 5233]` removes the subscription in Section 9.3.1. The Broker looks only at the requesting session. A filter identifying multiple subscriptions returns ERROR 409 and removes none. An unknown ID or filter returns ERROR 404.
 
 _Example_
 
@@ -989,9 +1125,10 @@ _Example_
 [18, 85346237, "com.myapp.mytopic1"]
 ```
 
-On success, the Broker discards the subscription's pending events and delivery state before sending RESULT. It MUST NOT send further events for that subscription after the reply.
+On success, the Broker discards the subscription's pending events and delivery state before sending UNSUBSCRIBEED or RESULT. It MUST NOT send further events for that subscription after the reply.
 
 ```itmp
+[UNSUBSCRIBEED, UNSUBSCRIBE.Request:id, Options:dict]
 [RESULT, UNSUBSCRIBE.Request:id, Options:dict]
 ```
 
@@ -1031,7 +1168,7 @@ The message flow between Publishers, a Broker and Subscribers for publishing to 
 
 1. "EVENT"
 2. "PUBLISH"
-3. "RESULT"
+3. "PUBLISHED" or "RESULT" for an accepted PUBLISH
 4. "ERROR"
 
 #### 9.4.1. EVENT
@@ -1039,20 +1176,20 @@ The message flow between Publishers, a Broker and Subscribers for publishing to 
 When a Publisher requests to publish an event to some topic, it sends an "EVENT" message to a Broker:
 
 ```itmp
-[EVENT, Request:id, Topic:uri, Arguments, Options:dict]
+[EVENT, Request:id, Topic:uri|alias, Arguments, Options:dict]
 ```
 
 where
 
 "Request" is an ephemeral ID chosen by the Publisher. An EVENT has no reply.
 
-"Topic" is the topic published to.
+`EVENT.Topic` MUST contain the canonical string URI by default. After the sender returns a concrete topic's alias in response to that peer's DESCRIBE with `"aliases": true`, it MUST use the advertised integer for that topic on the same session or binding. This applies to exact and wildcard subscriptions. The event request ID and any `Options.subscription` field keep their usual meanings.
 
 "Arguments" is a list or dictionary of application-level event payload elements. The list or dictionary may be of zero length.
 
 "Options" is a dictionary that allows to provide additional publication request details in an extensible way. This is described further below.
 
-A receiver MUST silently discard any EVENT it cannot accept, including one with an invalid topic. It sends neither RESULT nor ERROR for an EVENT. A Publisher that needs a reply uses PUBLISH.
+A receiver MUST silently discard any EVENT it cannot accept, including one with an invalid topic. A Publisher that needs a reply uses PUBLISH.
 
 _Example_
 
@@ -1080,25 +1217,25 @@ Use Event when …
 * You don’t care if one or more messages are lost once a while. That is sometimes the case if the data is not that important or will be send at short intervals, where it is okay that messages might get lost.
 * You can tolerate losing events between sessions. EVENT provides no offline queue or replay.
 
-#### 9.4.1. PUBLISH
+#### 9.4.2. PUBLISH
 
 When a Publisher requests to publish an event to some topic, it sends a "PUBLISH" message to a Broker:
 
 ```itmp
-[PUBLISH, Request:id, Topic:uri, Arguments, Options:dict]
+[PUBLISH, Request:id, Topic:uri|alias, Arguments, Options:dict]
 ```
 
 where
 
 "Request" is the Publisher's request ID (Section 5.1.2).
 
-"Topic" is the topic published to.
+"Topic" identifies the concrete URI being published. A Publisher MAY use the integer alias it advertised for that URI to the receiving peer (Section 5.1.3).
 
 "Arguments" is a list or dictionary of application-level event payload elements. The list or dictionary may be of zero length.
 
 "Options" is a dictionary that allows to provide additional publication request details in an extensible way. This is described further below.
 
-If the Broker accepts a publication, it routes the event to matching current subscriptions according to their delivery options and returns RESULT to the Publisher. If it rejects the publication, it returns ERROR.
+If the Broker accepts a publication, it routes the event to matching current subscriptions according to their delivery options and returns PUBLISHED or RESULT to the Publisher. If it rejects the publication, it returns ERROR.
 
 _Example_
 
@@ -1120,11 +1257,12 @@ _Example_
 
 ##### Best Practice
 
-Use PUBLISH when the Publisher needs confirmation that the Broker accepted the publication. Receipt by a Subscriber is unconfirmed. If the connection closes before RESULT arrives, the outcome is unknown and retrying may deliver a duplicate. Applications requiring deduplication can carry a stable event ID in the payload and reuse it on retry.
+Use PUBLISH when the Publisher needs confirmation that the Broker accepted the publication. Receipt by a Subscriber is unconfirmed. If the connection closes before the reply arrives, the outcome is unknown and retrying may deliver a duplicate. Applications requiring deduplication can carry a stable event ID in the payload and reuse it on retry.
 
-If the Broker is able to fulfill and allowing the publication of PUBLISH message, the Broker replies by sending a "PUBLISHED" message to the Publisher:
+The Broker acknowledges an accepted publication with one of these replies.
 
 ```itmp
+[PUBLISHED, PUBLISH.Request:id, Publication:id, Options:dict]
 [RESULT, PUBLISH.Request:id, Publication:id, Options:dict]
 ```
 
@@ -1177,7 +1315,7 @@ The execution of remote procedure calls is asynchronous, and there may be more t
 When a Caller wishes to call a remote procedure, it sends a "CALL" message to a Dealer:
 
 ```itmp
-[CALL, Request:id, Procedure:uri, Arguments, Options:dict]
+[CALL, Request:id, Procedure:uri|alias, Arguments, Options:dict]
 ```
 
 where
@@ -1186,7 +1324,7 @@ where
 
 "Options" is a dictionary that allows to provide additional call request details in an extensible way. This is described further below.
 
-"Procedure" is the URI of the procedure to be called.
+"Procedure" is the URI to call or its numeric alias advertised by the receiving peer. Both forms select the same resource, including when polling an event topic.
 A CALL to a known event topic polls its latest available event. It returns the event Arguments in RESULT, or ERROR 306 if no event is available. Polling does not consume the event or create a subscription. Retention is optional.
 
 "Arguments" is a list of positional arguments or a dictionary of keyword arguments, and may be empty or omitted. An explicit `null` selects Extended RPC and signals that ARGUMENTS messages will supply the input.
@@ -1215,7 +1353,7 @@ _Example_
 [8, 7814135, "com.myapp.user.new", {"firstname": "John", "surname": "Doe"}]
 ```
 
-#### 10.2.3. RESULT
+#### 10.2.2. RESULT
 
 If the Callee is able to successfully process and finish the execution of the call, it answers by sending a "RESULT" message to the Dealer:
 
@@ -1260,7 +1398,7 @@ _Example_
 To stream input, the Caller sends CALL with null Arguments followed by ARGUMENTS messages. Sequence numbers start at zero and increase by one for each chunk. An ARGUMENTS message containing only the request ID and next sequence number ends the input.
 
 ```itmp
-[CALL, Request:id, Procedure:uri, null, Options:dict]
+[CALL, Request:id, Procedure:uri|alias, null, Options:dict]
 [ARGUMENTS, CALL.Request:id, 0, Arguments, Options:dict]
 [ARGUMENTS, CALL.Request:id, 1, Arguments, Options:dict]
 [ARGUMENTS, CALL.Request:id, 2]
@@ -1299,7 +1437,7 @@ _Example_
 <-[9, 6131533]
 ```
 
-#### 10.2.3. PROGRESS
+#### 10.2.4. PROGRESS
 
 For an extended call, the Callee may send intermediate results in PROGRESS messages before the final RESULT or ERROR. PROGRESS has its own sequence starting at zero and increasing by one per message.
 
@@ -1355,7 +1493,7 @@ _Example_
 <-[9, 6131533, {}]
 ```
 
-#### 10.2.3. CANCEL
+#### 10.2.5. CANCEL
 
 The Caller may request cancellation of an outstanding extended call by sending CANCEL to the Dealer. The call ends with its final RESULT or ERROR.
 
@@ -1393,7 +1531,7 @@ _Example_
 
 `[5, 6131533, 409, "Process aborted"]`
 
-#### 10.2.5. ERROR
+#### 10.2.6. ERROR
 
 If the Callee is unable to process or finish the execution of the call, or the application code implementing the procedure raises an exception or otherwise runs into an error, the Callee sends an "ERROR" message to the Dealer:
 
@@ -1475,7 +1613,7 @@ A Node could not perform a call or other action, since message is too large.
 
 ### 11.8. 414 Request-URI Too Large
 
-A Node could not perform a call or other action, since message is too large.
+The requested URI exceeds the length the node accepts.
 
 ### 11.9. 418 I'm a teapot
 
@@ -1527,19 +1665,21 @@ A Peer uses this code in its DISCONNECT reply.
 
 ## 12. Examples
 
+The peers in these exchanges accept both success reply forms defined in Section 6.2.1.
+
 ### 12.1  Simple example
 
 The session is already open and the Client has subscribed to StateChanged.
 
 | Client Send | Server send |
 | --- | --- |
-| `[DESCRIBE, 0, ""]` | ```[RESULT, 0, ["FireGuard`Fire Alarm and automatic Destiguishing board%1.0.10.435#231268834874553@NSC Communication Siberia`:Node,Fireguard","getState&","StateChanged!"] ]``` |
+| `[DESCRIBE, 0, ""]` | ```[DESCRIPTION, 0, ["FireGuard`Fire Alarm and automatic Destiguishing board%1.0.10.435#231268834874553@NSC Communication Siberia`:Node,Fireguard","getState&","StateChanged!"] ]``` |
 | `[DESCRIBE, 1, "getState"]` | ```[RESULT, 1, ["getState`Get Area State`&(s`Area name`)s`Area state`"] ]``` |
-| `[DESCRIBE, 2, "StateChanged"]` | ```[RESULT, 2, ["StateChanged`Inform about new state of area`![s`Area name`,s`Area state`]"] ]``` |
+| `[DESCRIBE, 2, "StateChanged"]` | ```[DESCRIPTION, 2, ["StateChanged`Inform about new state of area`![s`Area name`,s`Area state`]"] ]``` |
 | `[CALL, 3, "getState", ["Area1"] ]` | ```[RESULT, 3, ["Norm"]]``` |
 | `-` | `[EVENT, 0, "StateChanged", ["Area1","Alarm"]]` |
 | `-` | `[PUBLISH, 1, "StateChanged", ["Area1","Norm"]]` |
-| `[RESULT, 1, 901]` | `-` |
+| `[PUBLISHED, 1, 901]` | `-` |
 
 ### 12.2  Temperature sensor example
 
@@ -1547,9 +1687,11 @@ The session is already open and the Client has subscribed to StateChanged.
 | --- | --- |
 | ```[CONNECT, 0, "TemperatureSensor`Smart Termometer%1.0#A2DF31CD@NSC Communication Siberia`:Sensor"]``` | `[CONNECTED, 0, "server", {"roles":{"subscriber":{}}}]` |
 | `-` | `[SUBSCRIBE, 0, "Temp"]` |
-| `[RESULT, 0, 0]` | `-` |
+| `[SUBSCRIBEED, 0, 0]` | `-` |
 | `[EVENT, 0, "Temp", ["A2DF31CD",24]]` | `-` |
 | `[PUBLISH, 1, "Temp", ["A2DF31CD",23]]` | `[RESULT, 1, 902]` |
+| `-` | `[UNSUBSCRIBE, 2, 0]` |
+| `[UNSUBSCRIBEED, 2]` | `-` |
 
 ## 13. Ordering Guarantees
 
@@ -1560,7 +1702,7 @@ A ITMP Advanced Profile may provide applications options to relax ordering guara
 
 Regarding *Publish & Subscribe*, the ordering guarantees are as follows:
 With immediate delivery, events delivered from one Publisher to one Subscriber preserve publication order, including across topics. For subscriptions using a positive `min_interval_ms`, delivered events preserve order within each subscription and concrete topic. A delayed event can arrive after events on other topics or subscriptions.
-The Broker MUST send the subscription RESULT before the first EVENT for that subscription.
+The Broker MUST send the successful SUBSCRIBE reply (SUBSCRIBEED or RESULT) before the first EVENT for that subscription.
 There is no guarantee regarding the order of return for multiple subsequent subscribe requests. A subscribe request might require the _Broker_ to do a time-consuming lookup in some database, whereas another subscribe request second might be permissible immediately.
 
 ### 13.2. Remote Procedure Call Ordering
