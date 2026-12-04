@@ -409,7 +409,7 @@ Sent by a Peer to close an open session. A Peer receiving DISCONNECT sends one D
 
 ##### 6.4.2.1. DESCRIBE and DESCRIPTION
 
-A peer sends DESCRIBE with `""` for the node catalogue, or with an exact URI or known integer alias for one member. `Options.aliases` requests the available numeric aliases in either reply. On a root query, `Options.full` independently requests full descriptors (Section 8.1.2).
+A peer sends DESCRIBE with `""` for the node catalogue, or with an exact URI or known integer alias for one member. `Options.aliases` requests the available numeric aliases in either reply. On a root query, `Options.full` requests full descriptors (Section 8.1.2). For either lookup, `Options.lang` requests a language for the human-readable descriptions (Section 8.1.2.1).
 
 ```itmp
 [DESCRIBE, Request:id, Topic:uri|alias, Options:dict]
@@ -860,7 +860,7 @@ In this example the client uses an open session to a thermometer that handles bo
 
 #### 8.1.2. DESCRIBE options
 
-`Options.full` and `Options.aliases` are independent booleans. Both default to `false` on each DESCRIBE request. A root lookup normally lists short entries. With `"full": true`, each entry expands in place to the descriptor an individual lookup would return with the same `aliases` setting. DESCRIPTION and RESULT carry the same list, with the node descriptor first and one string per member in catalogue order. An empty node returns just its node descriptor in either mode.
+`Options.full` and `Options.aliases` are independent booleans. Both default to `false` on each DESCRIBE request. A root lookup normally lists short entries. With `"full": true`, each entry expands in place to the descriptor an individual lookup would return with the same `aliases` and `lang` settings. DESCRIPTION and RESULT carry the same list, with the node descriptor first and one string per member in catalogue order. An empty node returns just its node descriptor in either mode.
 
 For root and single-member lookups, the responder MUST include the `@<integer>` suffix for each returned member with an assigned alias when `aliases` is `true`. If `aliases` is omitted or `false`, the responder MUST omit all alias suffixes from that reply, including when `full` is `true` or the lookup uses an integer. Members without an assigned alias always omit the suffix. Previously advertised mappings remain valid for that peer until the session or binding ends (Section 5.1.3).
 
@@ -912,6 +912,25 @@ The client calls method 1, ends its URI subscription and subscribes using the in
 <-[9, 25, 702]
 <-[13, 82, "some_event", {"channel":"hall"}]
 <-[13, 83, "notice", ["Ready"]]
+```
+
+##### 8.1.2.1. Description language
+
+`DESCRIBE.Options.lang` is an optional string containing one well-formed BCP 47 language tag. It applies to that request. Tags can specify a language (`ru`), region (`pt-BR`), script and region (`sr-Latn-RS`), or an orthographic variant (`de-CH-1901`). [BCP 47 language tag syntax](https://datatracker.ietf.org/doc/html/rfc5646#section-2.1)
+
+Localize the human-readable labels and comments in backtick annotations on nodes, procedures, events and the fields of CALL arguments, CALL results and EVENT payloads. Preserve identifiers, URIs, aliases, field keys, types, field order and optional markers across languages. Units, ranges and allowed values keep their wire representations. In a short catalogue, only the node descriptor can contain descriptive text. The `full` and `aliases` options work independently of `lang`.
+
+A responder supporting `lang` uses case-insensitive RFC 4647 lookup among its available catalogue languages, trying the exact tag and then progressively less specific tags. If the request omits `lang` or no tag matches, use the node's default language. Use the default wording for any missing translation of an individual label or comment. [RFC 4647 lookup](https://datatracker.ietf.org/doc/html/rfc4647#section-3.4)
+
+When `lang` was requested, a supporting node includes the selected catalogue's tag in the trailing `Options.lang` of a successful DESCRIPTION (7) or RESULT (9), including on fallback. A non-string `lang` returns ERROR 420. A malformed tag such as `ru_RU` returns ERROR 400. When the request omits `lang`, the reply omits it too. Older nodes ignore `lang` under Section 6.1 and return their usual descriptions.
+
+This probe has Russian and English catalogues. A request for `ru-RU` selects `ru`. Both replies describe the same `value` field and its `degC` unit.
+
+```text
+->[6, 26, "", {"full":true,"aliases":true,"lang":"ru-RU"}]
+<-[7, 26, ["probe:Node","reading@4!{value:f`Температура$degC`}"], {"lang":"ru"}]
+->[6, 27, 4, {"aliases":true,"lang":"en"}]
+<-[9, 27, ["reading@4!{value:f`Temperature$degC`}"], {"lang":"en"}]
 ```
 
 ## 9. Publish and Subscribe
