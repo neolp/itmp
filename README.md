@@ -205,7 +205,7 @@ The following is a complete list of usage of IDs in the three categories for all
 
 ##### 5.1.2.2. Router Scope IDs
 
-* "Subscription" in SUBSCRIBEED or RESULT for SUBSCRIBE
+* "Subscription" in SUBSCRIBED or RESULT for SUBSCRIBE
 
 ##### 5.1.2.3. Session Scope IDs
 
@@ -329,8 +329,8 @@ For each request below, the responder sends exactly one reply on success. It MAY
 | --- | --- | --- | --- |
 | DESCRIBE (6) | DESCRIPTION (7) | `[7, 40, ["device:Node", "temp!"]]` | `[9, 40, ["device:Node", "temp!"]]` |
 | PUBLISH (14) | PUBLISHED (15) | `[15, 41, 901]` | `[9, 41, 901]` |
-| SUBSCRIBE (16) | SUBSCRIBEED (17) | `[17, 42, 700, {"min_interval_ms": 500}]` | `[9, 42, 700, {"min_interval_ms": 500}]` |
-| UNSUBSCRIBE (18) | UNSUBSCRIBEED (19) | `[19, 43]` | `[9, 43]` |
+| SUBSCRIBE (16) | SUBSCRIBED (17) | `[17, 42, 700, {"min_interval_ms": 500}]` | `[9, 42, 700, {"min_interval_ms": 500}]` |
+| UNSUBSCRIBE (18) | UNSUBSCRIBED (19) | `[19, 43]` | `[9, 43]` |
 
 A requester implementing this specification MUST accept either form. It matches the echoed ID to its outstanding request on the same session or binding. A request-specific reply can complete only the corresponding request type.
 
@@ -426,7 +426,7 @@ The Broker returns the publication ID in PUBLISHED or RESULT.
 [RESULT, PUBLISH.Request:id, Publication:id, Options:dict]
 ```
 
-##### 6.4.3.3. SUBSCRIBE and SUBSCRIBEED
+##### 6.4.3.3. SUBSCRIBE and SUBSCRIBED
 
 Subscribe request sent by a Subscriber to a Broker to subscribe to a topic.
 
@@ -434,14 +434,14 @@ Subscribe request sent by a Subscriber to a Broker to subscribe to a topic.
 [SUBSCRIBE, Request:id, Topic:filter|alias, Options:dict]
 ```
 
-The Broker returns the subscription ID in SUBSCRIBEED or RESULT.
+The Broker returns the subscription ID in SUBSCRIBED or RESULT.
 
 ```itmp
-[SUBSCRIBEED, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
+[SUBSCRIBED, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 [RESULT, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 ```
 
-##### 6.4.3.4. UNSUBSCRIBE and UNSUBSCRIBEED
+##### 6.4.3.4. UNSUBSCRIBE and UNSUBSCRIBED
 
 Unsubscribe request sent by a Subscriber to a Broker to unsubscribe a subscription.
 
@@ -449,10 +449,10 @@ Unsubscribe request sent by a Subscriber to a Broker to unsubscribe a subscripti
 [UNSUBSCRIBE, Request:id, Subscription:id|filter, Options:dict]
 ```
 
-The Broker confirms removal with UNSUBSCRIBEED or RESULT. The reply carries the original request ID and optional Options.
+The Broker confirms removal with UNSUBSCRIBED or RESULT. The reply carries the original request ID and optional Options.
 
 ```itmp
-[UNSUBSCRIBEED, UNSUBSCRIBE.Request:id, Options:dict]
+[UNSUBSCRIBED, UNSUBSCRIBE.Request:id, Options:dict]
 [RESULT, UNSUBSCRIBE.Request:id, Options:dict]
 ```
 
@@ -534,9 +534,9 @@ The Callee returns ERROR when a CALL fails.
 | 15 | [PUBLISHED, PUBLISH.Request:id, Publication:id, Options:dict] | acknowledge publication
 | | __subscribe__
 | 16 | [SUBSCRIBE, Request:id, Topic:filter\|alias, Options:dict] | subscribe
-| 17 | [SUBSCRIBEED, SUBSCRIBE.Request:id, Subscription:id, Options:dict] | acknowledge subscription
+| 17 | [SUBSCRIBED, SUBSCRIBE.Request:id, Subscription:id, Options:dict] | acknowledge subscription
 | 18 | [UNSUBSCRIBE, Request:id, Subscription:id\|filter, Options:dict] | unsubscribe
-| 19 | [UNSUBSCRIBEED, UNSUBSCRIBE.Request:id, Options:dict] | acknowledge unsubscription
+| 19 | [UNSUBSCRIBED, UNSUBSCRIBE.Request:id, Options:dict] | acknowledge unsubscription
 
 ### 6.6. Extension Messages
 
@@ -1006,8 +1006,8 @@ The message flow between Clients implementing the role of Subscriber and Routers
 
 1. "SUBSCRIBE"
 2. "UNSUBSCRIBE"
-3. "SUBSCRIBEED" or "RESULT" for a successful subscription
-4. "UNSUBSCRIBEED" or "RESULT" for a successful unsubscription
+3. "SUBSCRIBED" or "RESULT" for a successful subscription
+4. "UNSUBSCRIBED" or "RESULT" for a successful unsubscription
 5. "ERROR"
 
 A Subscriber may subscribe to zero, one or more topics, and a Publisher publishes to topics without knowledge of subscribers.
@@ -1037,10 +1037,10 @@ _Example_
 [16, 713845233, "com.myapp.mytopic1", {}]
 ```
 
-The Broker returns SUBSCRIBEED or RESULT on success, or ERROR on rejection.
+The Broker returns SUBSCRIBED or RESULT on success, or ERROR on rejection.
 
 ```itmp
-[SUBSCRIBEED, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
+[SUBSCRIBED, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 [RESULT, SUBSCRIBE.Request:id, Subscription:id, Options:dict]
 ```
 
@@ -1069,7 +1069,7 @@ The Broker, or the Publisher accepting SUBSCRIBE on a direct link, sends the fir
 
 When both options apply, compare the newest payload with the last delivered payload at send time. A suppressed event leaves the time of the last send unchanged. Compare decoded Arguments recursively by value and type, with numbers compared by value, lists in order and dictionaries independent of key order. Omitted Arguments are equivalent to an empty list. Event IDs and Options are excluded from the comparison.
 
-The Broker MUST echo each requested delivery option it applies, with its exact value, in the trailing Options of SUBSCRIBEED or RESULT. Unsupported options are ignored and omitted from the reply under Section 6.1. An absent echo gives the Subscriber no guarantee for that option. For a supported option the Broker returns ERROR 420 for a wrong type, 400 for a negative interval, or 406 if it cannot honor an otherwise valid value. On error it leaves existing subscriptions unchanged.
+The Broker MUST echo each requested delivery option it applies, with its exact value, in the trailing Options of SUBSCRIBED or RESULT. Unsupported options are ignored and omitted from the reply under Section 6.1. An absent echo gives the Subscriber no guarantee for that option. For a supported option the Broker returns ERROR 420 for a wrong type, 400 for a negative interval, or 406 if it cannot honor an otherwise valid value. On error it leaves existing subscriptions unchanged.
 
 For an interval of `N > 0` milliseconds the rate limit is `1000 / N` events per second per topic. In this example the Subscriber requests at most two temperature updates per second and suppresses unchanged readings.
 
@@ -1125,10 +1125,10 @@ _Example_
 [18, 85346237, "com.myapp.mytopic1"]
 ```
 
-On success, the Broker discards the subscription's pending events and delivery state before sending UNSUBSCRIBEED or RESULT. It MUST NOT send further events for that subscription after the reply.
+On success, the Broker discards the subscription's pending events and delivery state before sending UNSUBSCRIBED or RESULT. It MUST NOT send further events for that subscription after the reply.
 
 ```itmp
-[UNSUBSCRIBEED, UNSUBSCRIBE.Request:id, Options:dict]
+[UNSUBSCRIBED, UNSUBSCRIBE.Request:id, Options:dict]
 [RESULT, UNSUBSCRIBE.Request:id, Options:dict]
 ```
 
@@ -1687,11 +1687,11 @@ The session is already open and the Client has subscribed to StateChanged.
 | --- | --- |
 | ```[CONNECT, 0, "TemperatureSensor`Smart Termometer%1.0#A2DF31CD@NSC Communication Siberia`:Sensor"]``` | `[CONNECTED, 0, "server", {"roles":{"subscriber":{}}}]` |
 | `-` | `[SUBSCRIBE, 0, "Temp"]` |
-| `[SUBSCRIBEED, 0, 0]` | `-` |
+| `[SUBSCRIBED, 0, 0]` | `-` |
 | `[EVENT, 0, "Temp", ["A2DF31CD",24]]` | `-` |
 | `[PUBLISH, 1, "Temp", ["A2DF31CD",23]]` | `[RESULT, 1, 902]` |
 | `-` | `[UNSUBSCRIBE, 2, 0]` |
-| `[UNSUBSCRIBEED, 2]` | `-` |
+| `[UNSUBSCRIBED, 2]` | `-` |
 
 ## 13. Ordering Guarantees
 
@@ -1702,7 +1702,7 @@ A ITMP Advanced Profile may provide applications options to relax ordering guara
 
 Regarding *Publish & Subscribe*, the ordering guarantees are as follows:
 With immediate delivery, events delivered from one Publisher to one Subscriber preserve publication order, including across topics. For subscriptions using a positive `min_interval_ms`, delivered events preserve order within each subscription and concrete topic. A delayed event can arrive after events on other topics or subscriptions.
-The Broker MUST send the successful SUBSCRIBE reply (SUBSCRIBEED or RESULT) before the first EVENT for that subscription.
+The Broker MUST send the successful SUBSCRIBE reply (SUBSCRIBED or RESULT) before the first EVENT for that subscription.
 There is no guarantee regarding the order of return for multiple subsequent subscribe requests. A subscribe request might require the _Broker_ to do a time-consuming lookup in some database, whereas another subscribe request second might be permissible immediately.
 
 ### 13.2. Remote Procedure Call Ordering
