@@ -153,33 +153,33 @@ To avoid resource naming conflicts, the package naming convention from Java is u
 Dots separate URI components. A component MUST NOT contain a dot, `#`, `` ` `` or whitespace. Components MUST be nonempty unless a message explicitly permits empty components.
 The character `#` is reserved for subscription filters (Section 9.2). Canonical topic, procedure and branch URIs MUST NOT contain `@`, the alias delimiter in DESCRIBE. The following expression checks their shared URI syntax. Topic names also reserve `+` and `*` for filters (Section 9.1). The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
 
+For all four URI patterns below, use `re.fullmatch(pattern, uri)` in Python or `new RegExp(pattern, "u").test(uri)` in JavaScript. Keep multiline mode off. With these calls, a trailing newline makes the URI invalid in both languages.
+
+`\s` differs for six Unicode code points in the loose URI patterns and the DESCRIBE examples in Section 8.1.3. Python counts U+001C–U+001F and U+0085 as whitespace. JavaScript counts U+FEFF as whitespace instead. The strict URI patterns use only ASCII ranges.
+
 ```regexp
-loose URI check disallowing empty URI components
-pattern = re.compile(r"^([^\s\.#@`]+\.)*([^\s\.#@`]+)$")
+^([^\s.#@`]+\.)*([^\s.#@`]+)$
 ```
 
-When empty URI components are allowed (which is the case for specific messages that are part of the Advanced Profile), this following regular expression can be used (shown used in Python):
+For messages that allow empty URI components, use this pattern.
 
 ```regexp
-loose URI check allowing empty URI components
-pattern = re.compile(r"^(([^\s\.#@`]+\.)|\.)*([^\s\.#@`]+)?$")
+^(([^\s.#@`]+\.)|\.)*([^\s.#@`]+)?$
 ```
 
 ##### 5.1.1.2. Strict URIs
 
 While the above rules MUST be followed, following a stricter URI rule is recommended: URI components SHOULD only contain lower-case letters, digits and "_".
-As an example, the following regular expression could be used in Python to check URIs according to the above rules:
+Use this pattern for a strict URI with nonempty components.
 
 ```regexp
-strict URI check disallowing empty URI components
-pattern = re.compile(r"^([0-9a-z\_]+\.)*([0-9a-z_]+)$")
+^([0-9a-z_]+\.)*([0-9a-z_]+)$
 ```
 
-When empty URI components are allowed (which is the case for specific messages), the following regular expression can be used (shown in Python):
+For messages that allow empty URI components, use this pattern.
 
 ```regexp
-strict URI check allowing empty URI components
-pattern = re.compile(r"^(([0-9a-z_]+\.)|\.)*([0-9a-z_]+)?$")
+^(([0-9a-z_]+\.)|\.)*([0-9a-z_]+)?$
 ```
 
 Following the suggested regular expression will make URI components valid identifiers in most languages (modulo URIs starting with a digit and language keywords) and the use of lower-case only will make those identifiers unique in languages that have case-insensitive identifiers. Following this suggestion can allow implementations to map topics, procedures and errors to the language environment in a completely transparent way.
@@ -792,18 +792,20 @@ In this example the client accepts DESCRIPTION (7). It opens `motor` by name and
 <event> ::= '!' [<description>] ( <type> | '[]' )
 <return type> ::= <type>
 <argument type> ::= <type>
-<type> ::= <simple type> | '['<type list>']' | '<'<type list>'>' | '{' <name> [ '?' ] ':' <type> { ',' <name> [ '?' ] ':' <type> } '}'
+<type> ::= <simple type> | '[' <type list> ']' | '<' <packed field> { ',' <packed field> } '>' | '{' <name> [ '?' ] ':' <type> { ',' <name> [ '?' ] ':' <type> } '}'
 <type list> ::= <simple type> { ',' <simple type> }
 <simple type> ::= <type name> [<description>]
+<packed field> ::= <fixed-width type> [<description>]
 <description> ::= '`' [<text>] [<version>] [<UniqueId>] [<units>] [<variants>] [<manufacturer>] '`'
 <text> ::= ? human-readable text up to the first metadata field or the closing '`' ?
-<version>::=’%’ string
-<UniqueId>::=’#’ string
+<version> ::= '%' string
+<UniqueId> ::= '#' string
 <units> ::= '$' <unit text>
 <unit text> ::= ? text up to '<', '[', '@' or the closing '`' ?
-<variants> ::= '<' <value> [ , <value> ] '>' | '[' <minimum> '..' <maximum> ']'
+<variants> ::= '<' <value> { ',' <value> } '>' | '[' <minimum> '..' <maximum> ']'
 <manufacturer> ::= '@' string
-<type name> ::= n | num | number | i | int | integer | s | str | string | url | image | b | bool | f | float | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | d64
+<type name> ::= 'n' | 'num' | 'number' | 'i' | 'int' | 'integer' | 's' | 'str' | 'string' | 'url' | 'image' | 'b' | 'bool' | 'f' | 'float' | <fixed-width type>
+<fixed-width type> ::= 'i8' | 'i16' | 'i32' | 'i64' | 'u8' | 'u16' | 'u32' | 'u64' | 'f32' | 'd64'
 ```
 
 A DESCRIBE description (also called a comment) MUST begin and end with `` ` ``. Node, interface, branch, procedure, event and field names MUST NOT contain `` ` ``. In a DESCRIBE member name, `<uri>` is a single URI component for a child entry or the canonical URI for a direct leaf lookup (Section 5.1.1). An `@` followed by decimal digits introduces the optional alias before the description or kind marker. Inside a description, the manufacturer field starts with `@` and the unique ID field starts with `#`.
@@ -1035,7 +1037,7 @@ node = re.compile(
 meta = re.compile(
     r"(?P<text>[^`%#$<\[@]*)(?:%(?P<version>[^`#$<\[@]*))?"
     r"(?:#(?P<uid>[^`$<\[@]*))?(?:\$(?P<unit>[^`<\[@]*))?"
-    r"(?:<(?P<choices>[^`>]+)>|\[(?P<low>[^`\]]+?)\.\.(?P<high>[^`\]]+)\])?"
+    r"(?:<(?P<choices>[^`,>]+(?:,[^`,>]+)*)>|\[(?P<low>[^`\]]+?)\.\.(?P<high>[^`\]]+)\])?"
     r"(?:@(?P<manufacturer>[^`]*))?"
 )
 
@@ -1107,7 +1109,7 @@ const node = whole(
 const meta = whole(
   /(?<text>[^`%#$<\[@]*)(?:%(?<version>[^`#$<\[@]*))?/.source
   + /(?:#(?<uid>[^`$<\[@]*))?(?:\$(?<unit>[^`<\[@]*))?/.source
-  + /(?:<(?<choices>[^`>]+)>|\[(?<low>[^`\]]+?)\.\.(?<high>[^`\]]+)\])?/.source
+  + /(?:<(?<choices>[^`,>]+(?:,[^`,>]+)*)>|\[(?<low>[^`\]]+?)\.\.(?<high>[^`\]]+)\])?/.source
   + /(?:@(?<manufacturer>[^`]*))?/.source
 );
 
