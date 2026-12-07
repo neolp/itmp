@@ -150,19 +150,19 @@ To avoid resource naming conflicts, the package naming convention from Java is u
 
 ##### 5.1.1.1. Relaxed/Loose URIs
 
-URI components (the parts between two "."s, the head part up to the first ".", the tail part after the last ".") MUST NOT contain a ".", "#" or whitespace characters and MUST NOT be empty (zero-length strings), except for whole URI that can be an empty string.
-Dots separate URI components. The character "#" is reserved for subscription filters (Section 9.2). Canonical topic, procedure and branch URIs MUST NOT contain `@`, the alias delimiter in DESCRIBE. The following expression checks their shared URI syntax. Topic names also reserve `+` and `*` for filters (Section 9.1). The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
+Dots separate URI components. A component MUST NOT contain a dot, `#`, `` ` `` or whitespace. Components MUST be nonempty unless a message explicitly permits empty components.
+The character `#` is reserved for subscription filters (Section 9.2). Canonical topic, procedure and branch URIs MUST NOT contain `@`, the alias delimiter in DESCRIBE. The following expression checks their shared URI syntax. Topic names also reserve `+` and `*` for filters (Section 9.1). The empty URI is accepted separately where a message permits it, such as a root DESCRIBE.
 
 ```regexp
 loose URI check disallowing empty URI components
-pattern = re.compile(r"^([^\s\.#@]+\.)*([^\s\.#@]+)$")
+pattern = re.compile(r"^([^\s\.#@`]+\.)*([^\s\.#@`]+)$")
 ```
 
 When empty URI components are allowed (which is the case for specific messages that are part of the Advanced Profile), this following regular expression can be used (shown used in Python):
 
 ```regexp
 loose URI check allowing empty URI components
-pattern = re.compile(r"^(([^\s\.#@]+\.)|\.)*([^\s\.#@]+)?$")
+pattern = re.compile(r"^(([^\s\.#@`]+\.)|\.)*([^\s\.#@`]+)?$")
 ```
 
 ##### 5.1.1.2. Strict URIs
@@ -786,7 +786,7 @@ In this example the client accepts DESCRIPTION (7). It opens `motor` by name and
 <member name> ::= <uri> [ '@' <decimal alias> ]
 <decimal alias> ::= <digit> { <digit> }
 <digit> ::= '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9'
-<name> ::= string
+<name> ::= ? string excluding '`' ?
 <interface> ::= ':' [ <name> { ',' <name> } ]
 <func> ::= '&' [<description>] '(' [<argument type>] ')' [ [':'] <return type> ]
 <event> ::= '!' [<description>] ( <type> | '[]' )
@@ -795,17 +795,26 @@ In this example the client accepts DESCRIPTION (7). It opens `motor` by name and
 <type> ::= <simple type> | '['<type list>']' | '<'<type list>'>' | '{' <name> [ '?' ] ':' <type> { ',' <name> [ '?' ] ':' <type> } '}'
 <type list> ::= <simple type> { ',' <simple type> }
 <simple type> ::= <type name> [<description>]
-<description>::='`'[<name>] [<version>] [<UniqueId>] [<units>] [<variants>] [<manufacturer>] [<comments>]'`'
+<description> ::= '`' [<text>] [<version>] [<UniqueId>] [<units>] [<variants>] [<manufacturer>] '`'
+<text> ::= ? human-readable text up to the first metadata field or the closing '`' ?
 <version>::=’%’ string
 <UniqueId>::=’#’ string
-<units> ::= '$' string
+<units> ::= '$' <unit text>
+<unit text> ::= ? text up to '<', '[', '@' or the closing '`' ?
 <variants> ::= '<' <value> [ , <value> ] '>' | '[' <minimum> '..' <maximum> ']'
 <manufacturer> ::= '@' string
-<comments> ::= '/' string
-<type name> ::= n | num | number | i | int | integer | s | str | string | url | b | bool | f | float | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | d64
+<type name> ::= n | num | number | i | int | integer | s | str | string | url | image | b | bool | f | float | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | d64
 ```
 
-In a DESCRIBE member name, `<uri>` is a single URI component for a child entry or the canonical URI for a direct leaf lookup (Section 5.1.1). An `@` followed by decimal digits introduces the optional alias before the description or kind marker. Inside a backtick-delimited description, `@` introduces the manufacturer and `#` introduces the unique ID.
+A DESCRIBE description (also called a comment) MUST begin and end with `` ` ``. Node, interface, branch, procedure, event and field names MUST NOT contain `` ` ``. In a DESCRIBE member name, `<uri>` is a single URI component for a child entry or the canonical URI for a direct leaf lookup (Section 5.1.1). An `@` followed by decimal digits introduces the optional alias before the description or kind marker. Inside a description, the manufacturer field starts with `@` and the unique ID field starts with `#`.
+
+```itmp
+velocity`Measured at the wheel`!f`speed$m/s`
+```
+
+Here `Measured at the wheel` describes the event. The payload description gives the label `speed` and the unit `m/s`. Slashes are literal characters in description text and units.
+
+For worked examples of extracting these fields in Python and JavaScript, see [Parsing DESCRIBE entries](#813-parsing-describe-entries).
 
 simple type JSON and CBOR encoded inside array and map denoted by '[]' and '{}'
 
@@ -814,6 +823,7 @@ simple type JSON and CBOR encoded inside array and map denoted by '[]' and '{}'
 * f,float - floating point number
 * s,str,string - UTF-8 string
 * url - an absolute application URL including its scheme, such as `https://example.org/display/guide`. Encode it as a JSON string or a CBOR text string. A top-level `url` uses the same one-element positional list as `s`.
+* image - an image value carried as a JSON string or a CBOR text string. To send an image inline, use `data:image/<subtype>;base64,<data>` with the image's media subtype and the complete Base64 encoding of its bytes. [Data URL syntax (RFC 2397)](https://www.rfc-editor.org/rfc/rfc2397.html#section-2)
 * b, bool - boolean value
 
 Angle brackets (`<...>`) denote a sequence of fixed-width values packed in declaration order, with no padding. Multi-byte values use little-endian byte order. Signed integers use two's complement and floating-point values use the IEEE 754 formats listed below.
@@ -855,14 +865,24 @@ For example, a root entry `some_event@4!` can be looked up by the URI `"some_eve
 | Procedure | `uri&(input)output` | The type inside the parentheses describes CALL.Arguments. The type after them describes the application payload in the final RESULT. Empty parentheses mean no input. An omitted output type means success with no result values. |
 | Event | `topic!payload` | The resolved topic URI can be used in SUBSCRIBE. The type after `!` describes the value carried in the `Arguments` of an ordinary EVENT. |
 
-The optional backtick-delimited description before the marker explains what a branch contains, what a method does or when the source publishes an event. Field annotations can give a label, unit, range or allowed values. The outermost input, output or event type determines the payload shape.
+The optional description before the marker, as in ``reset`Restore defaults`&()``, explains what a branch contains, what a method does or when the source publishes an event. A field description can give a label, unit, range or allowed values. The outermost input, output or event type determines the payload shape.
 
-| Declared type | Payload on the wire |
+| Declared application type | `Arguments` in a CALL, its RESULT or an ordinary EVENT |
 | --- | --- |
-| `f` | One positional value, for example `[21.5]`. |
+| `f` | The application value is one floating-point number, for example `21.5`. The list `[21.5]` carries it as the only positional argument or result. |
+| `image` | A single positional result carries the image string in a one-element list. An `image` field in a dictionary holds the string directly. |
 | `[s,f]` | A positional list in declaration order, for example `["room",21.5]`. |
 | `{channel:s,value:f,quality?:s}` | A dictionary with the declared keys. The sender may omit `quality`. For example, `{"channel":"room","value":21.5}` is valid. |
 | `<u16>` | One positional element containing the packed bytes. For the value 1, JSON carries `["AQA="]` and CBOR carries an array containing the byte string `01 00`. |
+
+A camera can advertise `snapshot&()image` and return a JPEG in RESULT. The `...` below abbreviates the remaining Base64 data for display. The sender transmits the complete string.
+
+```text
+->[6, 36, "snapshot"]
+<-[9, 36, ["snapshot&()image"]]
+->[8, 37, "snapshot"]
+<-[9, 37, ["data:image/jpeg;base64,/9j//gAQTGF2YzYxLjMxLjEw..."]]
+```
 
 For an event with no payload, use `topic![]` as the full descriptor. In messages with an application payload, the omission rules in Section 6.8 apply. If Options follow an empty positional payload, keep `[]` in the payload slot.
 
@@ -946,9 +966,9 @@ The client calls method 1, ends its URI subscription and subscribes using the in
 
 `DESCRIBE.Options.lang` is an optional string containing one well-formed BCP 47 language tag. It applies to that request. Tags can specify a language (`ru`), region (`pt-BR`), script and region (`sr-Latn-RS`), or an orthographic variant (`de-CH-1901`). [BCP 47 language tag syntax](https://datatracker.ietf.org/doc/html/rfc5646#section-2.1)
 
-Localize the human-readable labels and comments in backtick annotations on nodes, branches, procedures, events and the fields of CALL arguments, CALL results and EVENT payloads. Preserve identifiers, URIs, aliases, field keys, types, field order and optional markers across languages. Units, ranges and allowed values keep their wire representations. When `full` is `false`, only the root node descriptor and direct leaf descriptors can contain descriptive text. The `full` and `aliases` options work independently of `lang`.
+Localize the human-readable text in descriptions of nodes, branches, procedures, events and the fields of CALL arguments, CALL results and EVENT payloads. Preserve identifiers, URIs, aliases, field keys, types, field order and optional markers across languages. Units, ranges and allowed values keep their wire representations. When `full` is `false`, only the root node descriptor and direct leaf descriptors can contain descriptive text. The `full` and `aliases` options work independently of `lang`.
 
-A responder supporting `lang` uses case-insensitive RFC 4647 lookup among its available catalogue languages, trying the exact tag and then progressively less specific tags. If the request omits `lang` or no tag matches, use the node's default language. Use the default wording for any missing translation of an individual label or comment. [RFC 4647 lookup](https://datatracker.ietf.org/doc/html/rfc4647#section-3.4)
+A responder supporting `lang` uses case-insensitive RFC 4647 lookup among its available catalogue languages, trying the exact tag and then progressively less specific tags. If the request omits `lang` or no tag matches, use the node's default language. Use the default wording for any description whose translation is missing. [RFC 4647 lookup](https://datatracker.ietf.org/doc/html/rfc4647#section-3.4)
 
 When `lang` was requested, a supporting node includes the selected catalogue's tag in the trailing `Options.lang` of a successful DESCRIPTION (7) or RESULT (9), including on fallback. A non-string `lang` returns ERROR 420. A malformed tag such as `ru_RU` returns ERROR 400. When the request omits `lang`, the reply omits it too. Older nodes ignore `lang` under Section 6.1 and return their usual descriptions.
 
@@ -961,13 +981,189 @@ This probe has Russian and English catalogues. A request for `ru-RU` selects `ru
 <-[9, 27, ["reading@4!{value:f`Temperature$degC`}"], {"lang":"en"}]
 ```
 
+#### 8.1.3. Parsing DESCRIBE entries
+
+Decode the DESCRIPTION (7) or RESULT (9) message as JSON or CBOR, then match each string in its `description` list separately. Select the patterns using the target of the original request.
+
+| Input | Patterns to use |
+| --- | --- |
+| Root reply | Use `node` for the first entry and the child patterns for every following entry. |
+| Branch reply | Use the child patterns for every entry. Their names are relative to the branch. An empty list requires no matches. |
+| Direct leaf reply | Use the leaf patterns for the one full descriptor. Its name is the canonical URI, even when the request used an alias. |
+| Contents of a description | Pass the text between one pair of `` ` `` characters to `meta`. |
+
+The request context matters with loose URIs. For example, `a:b!` can be a root header with name `a` and interface `b!`, or a child event named `a:b`.
+
+| Input string | Pattern | Selected captures |
+| --- | --- | --- |
+| `drive:Node,Controller` | `node` | `name="drive"`, `interfaces="Node,Controller"` |
+| `limits@12.` | Child `branch` | `name="limits"`, `alias="12"`, `kind="."` |
+| `status.!` | Child `short` | `name="status"`, `kind=".!"` |
+| ``sensor.read&`Read a channel`(s):url`` | Leaf `call` | `name="sensor.read"`, `op_description="Read a channel"`, `args="s"`, `result="url"` |
+| `snapshot&()image` | Leaf `call` | `name="snapshot"`, `result="image"` |
+| `` velocity`Measured at the wheel`!f`speed$m/s` `` | Child `event` | `description="Measured at the wheel"`, ``payload="f`speed$m/s`"`` |
+| `speed$m/s` | `meta` | `text="speed"`, `unit="m/s"` |
+| `speed$m/s[0..50]@ACME` | `meta` | `unit="m/s"`, `low="0"`, `high="50"`, `manufacturer="ACME"` |
+
+The `description` group captures text before the kind marker. The `op_description` group captures text immediately after `&` or `!`. The `args`, `result` and `payload` groups preserve the type expression, including field descriptions. To validate a compound type such as `{motor:{rpm:f},quality?:s}`, parse the captured expression using the type grammar in Section 8.1. For a numeric alias, check that the request enabled `aliases` and that the captured digits represent an integer between 0 and 9007199254740992 inclusive (Section 5.1.3). Apply the topic naming rules in Section 9.1 to concrete event topics.
+
+##### Python
+
+Compile the child and leaf patterns once. Each call to `fullmatch` consumes one complete entry.
+
+```python
+import re
+
+component = r"[^\s.#@`]+?"
+quoted = r"`[^`]*`"
+contents = r"(?:`[^`]*`|[^`])*"
+scalar = (
+    r"(?:n|num|number|i|int|integer|s|str|string|url|image|b|bool|f|float"
+    r"|[iu](?:8|16|32|64)|f32|d64)"
+)
+type_expr = rf"(?:{scalar}(?:\s*{quoted})?|\[{contents}\]|<{contents}>|\{{{contents}\}})"
+
+
+def description_group(name):
+    return rf"(?:`(?P<{name}>[^`]*)`\s*)?"
+
+
+node = re.compile(
+    r"(?P<name>[^`]+?)\s*" + description_group("description")
+    + r":\s*(?P<interfaces>(?:[^\s,`]+(?:\s*,\s*[^\s,`]+)*)?)"
+)
+meta = re.compile(
+    r"(?P<text>[^`%#$<\[@]*)(?:%(?P<version>[^`#$<\[@]*))?"
+    r"(?:#(?P<uid>[^`$<\[@]*))?(?:\$(?P<unit>[^`<\[@]*))?"
+    r"(?:<(?P<choices>[^`>]+)>|\[(?P<low>[^`\]]+?)\.\.(?P<high>[^`\]]+)\])?"
+    r"(?:@(?P<manufacturer>[^`]*))?"
+)
+
+
+def members(leaf=False):
+    name = rf"{component}(?:\.{component})*?" if leaf else component
+    head = rf"(?P<name>{name})(?:@(?P<alias>[0-9]+))?\s*"
+    full = head + description_group("description")
+    dot = "" if leaf else r"\.?"
+    op = description_group("op_description")
+    rules = {
+        "call": (
+            full + rf"(?P<kind>{dot}&)\s*" + op
+            + rf"\(\s*(?P<args>{type_expr})?\s*\)\s*(?:(?::\s*)?(?P<result>{type_expr}))?"
+        ),
+        "event": full + rf"(?P<kind>{dot}!)\s*" + op + rf"(?P<payload>{type_expr})",
+    }
+    if not leaf:
+        rules["branch"] = full + r"(?P<kind>\.)"
+        rules["short"] = head + r"(?P<kind>\.?[!&])"
+    return {form: re.compile(source, re.S) for form, source in rules.items()}
+
+
+def parse_entry(entry, patterns):
+    for form, pattern in patterns.items():
+        match = pattern.fullmatch(entry)
+        if match:
+            return form, match.groupdict()
+    raise ValueError(f"Unrecognized DESCRIBE entry {entry!r}")
+
+
+children = members()
+leaves = members(leaf=True)
+# Two entries from the motor branch listing with aliases enabled.
+for entry in ["rpm!", "limits@12."]:
+    form, fields = parse_entry(entry, children)
+    print(form, "motor." + fields["name"], fields["alias"] or "-")
+# short motor.rpm -
+# branch motor.limits 12
+
+_, method = parse_entry("camera.preview&(s):image", leaves)
+print(method["args"], method["result"])  # s image
+
+_, reading = parse_entry("velocity`Measured at the wheel`!f`speed$m/s`", children)
+for note in re.findall(quoted, reading["payload"]):
+    fields = meta.fullmatch(note[1:-1])
+    print(fields["text"], fields["unit"])  # speed m/s
+```
+
+##### JavaScript
+
+The anchors in `whole` limit each match to one complete entry. `exec` returns the named captures in `groups`.
+
+```javascript
+const raw = String.raw;
+const component = /[^\s.#@`]+?/.source;
+const quoted = /`[^`]*`/.source;
+const contents = /(?:`[^`]*`|[^`])*/.source;
+const scalar = /(?:n|num|number|i|int|integer|s|str|string|url|image|b|bool|f|float|[iu](?:8|16|32|64)|f32|d64)/.source;
+const typeExpr = raw`(?:${scalar}(?:\s*${quoted})?|\[${contents}\]|<${contents}>|\{${contents}\})`;
+
+const whole = source => new RegExp("^(?:" + source + ")$", "su");
+const descriptionGroup = name => "(?:`(?<" + name + ">[^`]*)`\\s*)?";
+
+const node = whole(
+  /(?<name>[^`]+?)\s*/.source + descriptionGroup("description")
+  + /:\s*(?<interfaces>(?:[^\s,`]+(?:\s*,\s*[^\s,`]+)*)?)/.source
+);
+const meta = whole(
+  /(?<text>[^`%#$<\[@]*)(?:%(?<version>[^`#$<\[@]*))?/.source
+  + /(?:#(?<uid>[^`$<\[@]*))?(?:\$(?<unit>[^`<\[@]*))?/.source
+  + /(?:<(?<choices>[^`>]+)>|\[(?<low>[^`\]]+?)\.\.(?<high>[^`\]]+)\])?/.source
+  + /(?:@(?<manufacturer>[^`]*))?/.source
+);
+
+function members(leaf = false) {
+  const name = leaf ? raw`${component}(?:\.${component})*?` : component;
+  const head = raw`(?<name>${name})(?:@(?<alias>[0-9]+))?\s*`;
+  const full = head + descriptionGroup("description");
+  const dot = leaf ? "" : raw`\.?`;
+  const op = descriptionGroup("op_description");
+  const rules = {
+    call: whole(full + raw`(?<kind>${dot}&)\s*` + op
+      + raw`\(\s*(?<args>${typeExpr})?\s*\)\s*(?:(?::\s*)?(?<result>${typeExpr}))?`),
+    event: whole(full + raw`(?<kind>${dot}!)\s*` + op + raw`(?<payload>${typeExpr})`)
+  };
+  if (!leaf) {
+    rules.branch = whole(full + raw`(?<kind>\.)`);
+    rules.short = whole(head + raw`(?<kind>\.?[!&])`);
+  }
+  return rules;
+}
+
+function parseEntry(entry, patterns) {
+  for (const [form, pattern] of Object.entries(patterns)) {
+    const match = pattern.exec(entry);
+    if (match) return [form, match.groups];
+  }
+  throw new SyntaxError("Unrecognized DESCRIBE entry " + entry);
+}
+
+const children = members();
+const leaves = members(true);
+// Two entries from the motor branch listing with aliases enabled.
+for (const entry of ["rpm!", "limits@12."]) {
+  const [form, fields] = parseEntry(entry, children);
+  console.log(form, "motor." + fields.name, fields.alias ?? "-");
+}
+// short motor.rpm -
+// branch motor.limits 12
+
+const [, method] = parseEntry("camera.preview&(s):image", leaves);
+console.log(method.args, method.result);  // s image
+
+const [, reading] = parseEntry("velocity`Measured at the wheel`!f`speed$m/s`", children);
+for (const [note] of reading.payload.matchAll(new RegExp(quoted, "gu"))) {
+  const { text, unit } = meta.exec(note.slice(1, -1)).groups;
+  console.log(text, unit);  // speed m/s
+}
+```
+
 ## 9. Publish and Subscribe
 
 Publish & Subscribe operations are mandatory for the respective roles. Section 6.2.1 defines the allowed success replies. The delivery controls in Section 9.3.1 and the subtree selectors in Section 9.3.3 are optional.
 
 ### 9.1. Topics
 
-A topic's canonical name is a nonempty, case-sensitive URI (Section 5.1.1) consisting of one or more nonempty levels separated by dots. A topic name MUST NOT contain whitespace, `+`, `#`, `@` or `*`. Subtree filters use `*` to select leaves and may use a leading `@` to address the root by alias (Section 9.3.3). A concrete topic may also have an advertised numeric alias (Section 5.1.3).
+A topic's canonical name is a nonempty, case-sensitive URI (Section 5.1.1) consisting of one or more nonempty levels separated by dots. A topic name MUST NOT contain whitespace, `` ` ``, `+`, `#`, `@` or `*`. Subtree filters use `*` to select leaves and may use a leading `@` to address the root by alias (Section 9.3.3). A concrete topic may also have an advertised numeric alias (Section 5.1.3).
 
 In comparison to a message queue a topic is very lightweight. There is no need for a client to create the desired topic before publishing or subscribing to it, because a broker accepts each valid topic without any prior initialization.
 
