@@ -234,7 +234,7 @@ A message serialization format is assumed that (at least) provides the following
 * "list"
 * "dict" (with string keys)
 
-ITMP also uses `null` in the Arguments field of CALL to signal streamed input (Section 10.2). Application payloads may use other types supported by the negotiated serialization.
+Application payloads may include `null` and other values supported by the negotiated serialization, as described in Section 8.1. A bare `null` in the Arguments field of CALL signals streamed input (Section 10.2).
 There is no required serialization or set of serializations for ITMP implementations (but each implementation MUST, of course, implement at least one serialization format). Routers SHOULD implement more than one serialization format, enabling components using different kinds of serializations to connect to each other.
 ITMP defines two bindings for message serialization:
 
@@ -318,11 +318,11 @@ The notation "Element:type" denotes a message element named "Element" of type "t
 * "alias": an advertised integer resource alias as defined in Section 5.1.3. A vertical bar between types indicates either wire form is accepted.
 * "filter": a topic filter string as defined in Section 9.2. The notation "id|filter" accepts either an integer subscription ID or a filter string.
 * "id": an integer ID as defined in Section 5.1.2
-* "integer": a non-negative integer
+* "integer": a non-negative integer in a protocol field such as a sequence number or error code. The DESCRIBE application type `integer` also permits negative values (Section 8.1).
 * "string": a Unicode string, including the empty string
 * "bool": a boolean value ("true" or "false") - integers MUST NOT be used instead of boolean value
 * "dict": a dictionary (map) where keys MUST be strings, keys MUST be unique and serialization order is undefined (left to the serializer being used)
-* "list": a list (array) where items can be again any of this enumeration
+* "list": an ordered array. The message definition determines the allowed items. Lists and dictionaries carrying application data may contain values of the types in Section 8.1, including nested containers.
 
 ### Example
 
@@ -587,6 +587,7 @@ SHOULD be sent.
 ### 6.8. Empty Arguments
 
 Senders SHOULD omit an empty Arguments list when Options is empty, except in an ARGUMENTS stream. A sender MUST preserve an explicit empty list or dictionary in a data chunk. Only the three-element ARGUMENTS message ends the input stream.
+The omission rule applies to the outer list. Both `[[]]` and `[null]` contain one positional value and must be transmitted in full.
 E.g. a "CALL" message
 
 ```itmp
@@ -792,9 +793,10 @@ In this example the client accepts DESCRIPTION (7). It opens `motor` by name and
 <event> ::= '!' [<description>] ( <type> | '[]' )
 <return type> ::= <type>
 <argument type> ::= <type>
-<type> ::= <simple type> | '[' <type list> ']' | '<' <packed field> { ',' <packed field> } '>' | '{' <name> [ '?' ] ':' <type> { ',' <name> [ '?' ] ':' <type> } '}'
-<type list> ::= <simple type> { ',' <simple type> }
-<simple type> ::= <type name> [<description>]
+<type> ::= <type name> <suffixes> [<description>] | <compound type> <suffixes>
+<suffixes> ::= [ '?' ] { '[]' [ '?' ] }
+<compound type> ::= '[' <type list> ']' | '<' <packed field> { ',' <packed field> } '>' | '{' <name> [ '?' ] ':' <type> { ',' <name> [ '?' ] ':' <type> } '}'
+<type list> ::= <type> { ',' <type> }
 <packed field> ::= <fixed-width type> [<description>]
 <description> ::= '`' [<text>] [<version>] [<UniqueId>] [<units>] [<variants>] [<manufacturer>] '`'
 <text> ::= ? human-readable text up to the first metadata field or the closing '`' ?
@@ -804,11 +806,13 @@ In this example the client accepts DESCRIPTION (7). It opens `motor` by name and
 <unit text> ::= ? text up to '<', '[', '@' or the closing '`' ?
 <variants> ::= '<' <value> { ',' <value> } '>' | '[' <minimum> '..' <maximum> ']'
 <manufacturer> ::= '@' string
-<type name> ::= 'n' | 'num' | 'number' | 'i' | 'int' | 'integer' | 's' | 'str' | 'string' | 'url' | 'image' | 'b' | 'bool' | 'f' | 'float' | <fixed-width type>
+<type name> ::= 'n' | 'num' | 'number' | 'i' | 'int' | 'integer' | 's' | 'str' | 'string' | 'url' | 'image' | 'b' | 'bool' | 'f' | 'float' | 'any' | <fixed-width type>
 <fixed-width type> ::= 'i8' | 'i16' | 'i32' | 'i64' | 'u8' | 'u16' | 'u32' | 'u64' | 'f32' | 'd64'
 ```
 
 A DESCRIBE description (also called a comment) MUST begin and end with `` ` ``. Node, interface, branch, procedure, event and field names MUST NOT contain `` ` ``. In a DESCRIBE member name, `<uri>` is a single URI component for a child entry or the canonical URI for a direct leaf lookup (Section 5.1.1). An `@` followed by decimal digits introduces the optional alias before the description or kind marker. Inside a description, the manufacturer field starts with `@` and the unique ID field starts with `#`.
+
+In a signature, whitespace may surround operation markers, parentheses, field separators and the result colon. Keep a type name or closing delimiter together with its suffixes. Within a dictionary declaration, the colon separates the field name from its type, and a final `?` on the name marks the key as optional.
 
 ```itmp
 velocity`Measured at the wheel`!f`speed$m/s`
@@ -816,17 +820,30 @@ velocity`Measured at the wheel`!f`speed$m/s`
 
 Here `Measured at the wheel` describes the event. The payload description gives the label `speed` and the unit `m/s`. Slashes are literal characters in description text and units.
 
+Append `?` to a type to allow an explicit JSON or CBOR `null` wherever a value of that type is expected. On a scalar, put the suffix before its description, as in `` f?`speed$m/s` ``. On a compound type, put it after the closing delimiter. In a dictionary, `{label:s?}` requires the key and permits a null value, `{label?:s}` permits omission and requires a string when present, and `{label?:s?}` permits both. In `<i16,u8>?` the whole packed value is nullable. Each field inside the packed bytes still has its declared width and requires a numeric value.
+
+Append `[]` to any type `T` to declare an array of zero or more values of type `T`. Read consecutive suffixes from left to right. A type starting with a type name can carry a trailing description after all its suffixes, as in `` s[]?`Tags` ``. A compound type can describe its fields individually, as in ``{id:i`Item ID`}[]``. The descriptor supplies the element type even when the JSON or CBOR array is empty.
+
+| Declared type | Example application values |
+| --- | --- |
+| `s[]` | `[]`, `["red","blue"]` |
+| `s?[]` | `[]`, `["red",null]` |
+| `s[]?` | `null`, `[]`, `["red"]` |
+| `s[][]` | `[[],["red","blue"]]` |
+| `{items:{id:i}[]}` | `{"items":[]}`, `{"items":[{"id":7}]}` |
+
 For worked examples of extracting these fields in Python and JavaScript, see [Parsing DESCRIBE entries](#813-parsing-describe-entries).
 
-simple type JSON and CBOR encoded inside array and map denoted by '[]' and '{}'
+The following names describe application values in JSON and CBOR.
 
 * n,num,number - float or integer number
-* i,int,integer - integer number
+* i,int,integer - an integer, positive, negative or zero
 * f,float - floating point number
 * s,str,string - UTF-8 string
 * url - an absolute application URL including its scheme, such as `https://example.org/display/guide`. Encode it as a JSON string or a CBOR text string. A top-level `url` uses the same one-element positional list as `s`.
 * image - an image value carried as a JSON string or a CBOR text string. To send an image inline, use `data:image/<subtype>;base64,<data>` with the image's media subtype and the complete Base64 encoding of its bytes. [Data URL syntax (RFC 2397)](https://www.rfc-editor.org/rfc/rfc2397.html#section-2)
 * b, bool - boolean value
+* any - one application value supported by the negotiated serialization, including `null`, an array or a dictionary. The suffix in `any?` is redundant. A top-level `any` always uses one positional slot, so a dictionary value such as `{"id":7}` is carried as `[{"id":7}]`.
 
 Angle brackets (`<...>`) denote a sequence of fixed-width values packed in declaration order, with no padding. Multi-byte values use little-endian byte order. Signed integers use two's complement and floating-point values use the IEEE 754 formats listed below.
 
@@ -841,7 +858,9 @@ Angle brackets (`<...>`) denote a sequence of fixed-width values packed in decla
 * f32 - single-precision floating point (IEEE 754)
 * d64 - double-precision floating point (IEEE 754)
 
-CBOR carries the packed bytes in a byte string. JSON carries the same bytes in a standard padded Base64 string. For example, a single `u16` with value 1 has bytes `01 00` and JSON representation `"AQA="`.
+Outside angle brackets, a fixed-width type describes a numeric value with the declared range or precision. For example, `u16` accepts integers from 0 to 65535, and `u16[]` is an array of such numbers. Inside angle brackets, CBOR carries the packed bytes in a byte string and JSON carries them in a standard padded Base64 string.
+
+For example, top-level `u16` sends the number 1 as JSON Arguments `[1]`. The packed type `<u16>` encodes 1 as the two little-endian bytes `01 00` (hex). **`AQA=` is the Base64 encoding of those two bytes.** The final `=` is Base64 padding. JSON carries the string as one positional argument, `["AQA="]`.
 
 _Example_
 
@@ -867,15 +886,25 @@ For example, a root entry `some_event@4!` can be looked up by the URI `"some_eve
 | Procedure | `uri&(input)output` | The type inside the parentheses describes CALL.Arguments. The type after them describes the application payload in the final RESULT. Empty parentheses mean no input. An omitted output type means success with no result values. |
 | Event | `topic!payload` | The resolved topic URI can be used in SUBSCRIBE. The type after `!` describes the value carried in the `Arguments` of an ordinary EVENT. |
 
-The optional description before the marker, as in ``reset`Restore defaults`&()``, explains what a branch contains, what a method does or when the source publishes an event. A field description can give a label, unit, range or allowed values. The outermost input, output or event type determines the payload shape.
+The optional description before the marker, as in ``reset`Restore defaults`&()``, explains what a branch contains, what a method does or when the source publishes an event. A field description can give a label, unit, range or allowed values. The outermost input, output or event type determines the payload shape. An unsuffixed positional list or dictionary goes directly in Arguments. Every other top-level type occupies one positional slot. Inside a list or dictionary, each value uses its declared shape directly. PUBLISH carries the same Arguments as the corresponding ordinary EVENT.
 
 | Declared application type | `Arguments` in a CALL, its RESULT or an ordinary EVENT |
 | --- | --- |
 | `f` | The application value is one floating-point number, for example `21.5`. The list `[21.5]` carries it as the only positional argument or result. |
 | `image` | A single positional result carries the image string in a one-element list. An `image` field in a dictionary holds the string directly. |
-| `[s,f]` | A positional list in declaration order, for example `["room",21.5]`. |
+| `[s,f]` | A fixed-length positional list in declaration order, for example `["room",21.5]`. Likewise, `[s]` declares exactly one string. |
+| `s[]` | One positional slot holds the entire array in CALL, RESULT or ordinary EVENT. Arguments `[[]]` carries an empty array. |
 | `{channel:s,value:f,quality?:s}` | A dictionary with the declared keys. The sender may omit `quality`. For example, `{"channel":"room","value":21.5}` is valid. |
 | `<u16>` | One positional element containing the packed bytes. For the value 1, JSON carries `["AQA="]` and CBOR carries an array containing the byte string `01 00`. |
+
+A top-level nullable type occupies one positional slot in CALL, RESULT or ordinary EVENT. For `set_label&(s?)`, send `[8, 41, "set_label", [null]]` to pass an explicit null. Bare `null` in the CALL Arguments slot selects streamed input (Section 10.2). The same one-slot rule applies to a nullable container: for `[s?]?`, Arguments `[null]` carries a null container, while `[[null]]` carries a present list whose only element is null. Inside a dictionary or positional list, encode the nullable value directly in its existing slot.
+
+For `set_tags&(s[])`, both calls below pass one array argument. An event declared as `tags!s[]` uses the same Arguments shape.
+
+```text
+->[8, 42, "set_tags", [[]]]
+->[8, 43, "set_tags", [["red","blue"]]]
+```
 
 A camera can advertise `snapshot&()image` and return a JPEG in RESULT. The `...` below abbreviates the remaining Base64 data for display. The sender transmits the complete string.
 
@@ -886,7 +915,7 @@ A camera can advertise `snapshot&()image` and return a JPEG in RESULT. The `...`
 <-[9, 37, ["data:image/jpeg;base64,/9j//gAQTGF2YzYxLjMxLjEw..."]]
 ```
 
-For an event with no payload, use `topic![]` as the full descriptor. In messages with an application payload, the omission rules in Section 6.8 apply. If Options follow an empty positional payload, keep `[]` in the payload slot.
+For an event with no payload, use `topic![]` as the full descriptor. For example, `[13,44,"ready"]` conforms to `ready![]`, while `[13,45,"tags",[[]]]` reports an empty array for `tags!s[]`. If Options follow an empty positional payload, keep `[]` in the payload slot (Section 6.8).
 
 For an ordinary wildcard subscription, the client selects the descriptor using the concrete topic URI in each EVENT. For a subtree subscription, the client resolves `EVENT.Topic` to the root URI and appends each relative path in `Arguments` to identify the corresponding leaf (Section 9.3.3). Delivery controls such as `min_interval_ms` belong in SUBSCRIBE.Options. The successful SUBSCRIBE reply returns the subscription ID and echoes the controls the receiver accepted.
 
@@ -1003,6 +1032,8 @@ The request context matters with loose URIs. For example, `a:b!` can be a root h
 | `status.!` | Child `short` | `name="status"`, `kind=".!"` |
 | ``sensor.read&`Read a channel`(s):url`` | Leaf `call` | `name="sensor.read"`, `op_description="Read a channel"`, `args="s"`, `result="url"` |
 | `snapshot&()image` | Leaf `call` | `name="snapshot"`, `result="image"` |
+| `set_label&(s?)b` | Leaf `call` | `args="s?"`, `result="b"` |
+| `tags&(s?[])s[]?` | Leaf `call` | `args="s?[]"`, `result="s[]?"` |
 | `` velocity`Measured at the wheel`!f`speed$m/s` `` | Child `event` | `description="Measured at the wheel"`, ``payload="f`speed$m/s`"`` |
 | `speed$m/s` | `meta` | `text="speed"`, `unit="m/s"` |
 | `speed$m/s[0..50]@ACME` | `meta` | `unit="m/s"`, `low="0"`, `high="50"`, `manufacturer="ACME"` |
@@ -1018,12 +1049,14 @@ import re
 
 component = r"[^\s.#@`]+?"
 quoted = r"`[^`]*`"
-contents = r"(?:`[^`]*`|[^`])*"
+contents = r"(?:`[^`]*`|[^`])+"
 scalar = (
-    r"(?:n|num|number|i|int|integer|s|str|string|url|image|b|bool|f|float"
+    r"(?:n|num|number|i|int|integer|s|str|string|url|image|b|bool|f|float|any"
     r"|[iu](?:8|16|32|64)|f32|d64)"
 )
-type_expr = rf"(?:{scalar}(?:\s*{quoted})?|\[{contents}\]|<{contents}>|\{{{contents}\}})"
+compound = rf"(?:\[(?!\]){contents}\]|<{contents}>|\{{{contents}\}})"
+suffixes = r"\??(?:\[\]\??)*"
+type_expr = rf"(?:{scalar}{suffixes}(?:\s*{quoted})?|{compound}{suffixes})"
 
 
 def description_group(name):
@@ -1053,7 +1086,7 @@ def members(leaf=False):
             full + rf"(?P<kind>{dot}&)\s*" + op
             + rf"\(\s*(?P<args>{type_expr})?\s*\)\s*(?:(?::\s*)?(?P<result>{type_expr}))?"
         ),
-        "event": full + rf"(?P<kind>{dot}!)\s*" + op + rf"(?P<payload>{type_expr})",
+        "event": full + rf"(?P<kind>{dot}!)\s*" + op + rf"(?P<payload>{type_expr}|\[\])",
     }
     if not leaf:
         rules["branch"] = full + r"(?P<kind>\.)"
@@ -1095,9 +1128,11 @@ The anchors in `whole` limit each match to one complete entry. `exec` returns th
 const raw = String.raw;
 const component = /[^\s.#@`]+?/.source;
 const quoted = /`[^`]*`/.source;
-const contents = /(?:`[^`]*`|[^`])*/.source;
-const scalar = /(?:n|num|number|i|int|integer|s|str|string|url|image|b|bool|f|float|[iu](?:8|16|32|64)|f32|d64)/.source;
-const typeExpr = raw`(?:${scalar}(?:\s*${quoted})?|\[${contents}\]|<${contents}>|\{${contents}\})`;
+const contents = /(?:`[^`]*`|[^`])+/.source;
+const scalar = /(?:n|num|number|i|int|integer|s|str|string|url|image|b|bool|f|float|any|[iu](?:8|16|32|64)|f32|d64)/.source;
+const compound = raw`(?:\[(?!\])${contents}\]|<${contents}>|\{${contents}\})`;
+const suffixes = /\??(?:\[\]\??)*/.source;
+const typeExpr = raw`(?:${scalar}${suffixes}(?:\s*${quoted})?|${compound}${suffixes})`;
 
 const whole = source => new RegExp("^(?:" + source + ")$", "su");
 const descriptionGroup = name => "(?:`(?<" + name + ">[^`]*)`\\s*)?";
@@ -1122,7 +1157,7 @@ function members(leaf = false) {
   const rules = {
     call: whole(full + raw`(?<kind>${dot}&)\s*` + op
       + raw`\(\s*(?<args>${typeExpr})?\s*\)\s*(?:(?::\s*)?(?<result>${typeExpr}))?`),
-    event: whole(full + raw`(?<kind>${dot}!)\s*` + op + raw`(?<payload>${typeExpr})`)
+    event: whole(full + raw`(?<kind>${dot}!)\s*` + op + raw`(?<payload>${typeExpr}|\[\])`)
   };
   if (!leaf) {
     rules.branch = whole(full + raw`(?<kind>\.)`);
@@ -1488,7 +1523,7 @@ The next subscription addresses the same root by alias and selects two leaves at
 
 The sender establishes the snapshot and starts tracking changes at the same logical point. It queues later changes until the snapshot is sent. An existing root with no visible direct leaves yields `{}` for `root.*`. An explicitly named path must resolve to a readable leaf. A missing root or named leaf returns ERROR 404, and normal authorization errors apply. If the sender cannot provide a complete current snapshot, it rejects SUBSCRIBE before acknowledging it (ERROR 406, or 413 if the snapshot exceeds the message size limit).
 
-Each update contains only values that differ from the last values delivered for their paths. Apply each supplied key as a replacement and keep the cached values for absent keys. A newly visible direct leaf under `root.*` appears under its own name with its first value. The sender suppresses unchanged values and empty updates. To refresh the cached list after a leaf disappears, the Subscriber can unsubscribe and subscribe again for a new snapshot.
+Each update contains only values that differ from the last values delivered for their paths. Apply each supplied key as a replacement and keep the cached values for absent keys. For a leaf declared as `tags!s[]?`, `{"tags":[]}` sets the value to an empty array and `{"tags":null}` sets it to null. A newly visible direct leaf under `root.*` appears under its own name with its first value. The sender suppresses unchanged values and empty updates. To refresh the cached list after a leaf disappears, the Subscriber can unsubscribe and subscribe again for a new snapshot.
 
 `changes_only` applies to ordinary subscriptions. For subtree selectors, an accepted `min_interval_ms` applies only to updates and is measured across the subscription from the last send, including the snapshot. At each permitted send, compare the latest pending value per path against its delivered value (Section 9.3.1).
 
@@ -1629,7 +1664,7 @@ where
 
 "PUBLISH.Request" is the ID from the original publication request.
 
-"Code" is a number that gives the error of why the request could not be fulfilled.
+"Code" is a non-negative integer identifying the publication error.
 
 _Example_
 
