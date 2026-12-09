@@ -788,14 +788,19 @@ In this example the client accepts DESCRIPTION (7). It opens `motor` by name and
 <decimal alias> ::= <digit> { <digit> }
 <digit> ::= '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9'
 <name> ::= ? string excluding '`' ?
-<interface> ::= ':' [ <name> { ',' <name> } ]
+<interface> ::= ':' [ <interface name> { ',' <interface name> } ]
+<interface name> ::= ? nonempty name excluding ',' and '`', with surrounding whitespace trimmed ?
 <func> ::= '&' [<description>] '(' [<argument type>] ')' [ [':'] <return type> ]
 <event> ::= '!' [<description>] ( <type> | '[]' )
 <return type> ::= <type>
 <argument type> ::= <type>
 <type> ::= <type name> <suffixes> [<description>] | <compound type> <suffixes>
 <suffixes> ::= [ '?' ] { '[]' [ '?' ] }
-<compound type> ::= '[' <type list> ']' | '<' <packed field> { ',' <packed field> } '>' | '{' <name> [ '?' ] ':' <type> { ',' <name> [ '?' ] ':' <type> } '}'
+<compound type> ::= '[' <type list> ']' | '<' <packed field> { ',' <packed field> } '>' | '{' <dictionary fields> '}'
+<dictionary fields> ::= <named field> { ',' <named field> }
+                      | { <named field> ',' } '*' ':' <type> { ',' <named field> }
+<named field> ::= <field name> [ '?' ] ':' <type>
+<field name> ::= ? name before the field colon, excluding the optional-key marker and the reserved name '*' ?
 <type list> ::= <type> { ',' <type> }
 <packed field> ::= <fixed-width type> [<description>]
 <description> ::= '`' [<text>] [<version>] [<UniqueId>] [<units>] [<variants>] [<manufacturer>] '`'
@@ -831,6 +836,18 @@ Append `[]` to any type `T` to declare an array of zero or more values of type `
 | `s[]?` | `null`, `[]`, `["red"]` |
 | `s[][]` | `[[],["red","blue"]]` |
 | `{items:{id:i}[]}` | `{"items":[]}`, `{"items":[{"id":7}]}` |
+
+In a dictionary descriptor, `*:T` gives the type of every value whose key has no named declaration at that level. Zero or more such keys may occur. Each dictionary may declare `*:T` once, in any position. A named field always uses its own type and keeps its required or optional status. To allow null for an additional key, write `*:T?`. The spelling `*?:T` is invalid.
+
+| DESCRIBE entry | Valid application values | Meaning |
+| --- | --- | --- |
+| `labels!{version:i,*:s}` | `{"version":2}`, `{"version":2,"color":"green"}` | `version` is required. Each additional key holds a string. |
+| `motors!{*:{rpm:i,temp?:f?}}` | `{}`, `{"left":{"rpm":900},"rear":{"rpm":750,"temp":null}}` | Motor names may appear over time. Each motor requires an integer `rpm`. |
+| `fleet!{*:{online:b,channels:{*:f[]}}}` | `{"robot7":{"online":true,"channels":{"voltage":[24.1,24.0],"current":[]}}}` | The outer wildcard matches robot names. The inner wildcard matches channel names within each robot. |
+
+For `labels`, `{}` omits the required `version`, and `{"version":2,"color":7}` gives an additional field the wrong type. In the descriptor, the single-character field name `*` is reserved for this rule. Older parsers may interpret it as a literal field name.
+
+A branch may also expose its wildcard keys as catalogue children. See the [removable disk example](#removal-of-a-wildcard-member) for how subscribers learn that one of those children has disappeared.
 
 For worked examples of extracting these fields in Python and JavaScript, see [Parsing DESCRIBE entries](#813-parsing-describe-entries).
 
@@ -1028,17 +1045,21 @@ The request context matters with loose URIs. For example, `a:b!` can be a root h
 | Input string | Pattern | Selected captures |
 | --- | --- | --- |
 | `drive:Node,Controller` | `node` | `name="drive"`, `interfaces="Node,Controller"` |
+| `drive:Motor Controller,Sensor` | `node` | `name="drive"`, `interfaces="Motor Controller,Sensor"` |
 | `limits@12.` | Child `branch` | `name="limits"`, `alias="12"`, `kind="."` |
 | `status.!` | Child `short` | `name="status"`, `kind=".!"` |
 | ``sensor.read&`Read a channel`(s):url`` | Leaf `call` | `name="sensor.read"`, `op_description="Read a channel"`, `args="s"`, `result="url"` |
 | `snapshot&()image` | Leaf `call` | `name="snapshot"`, `result="image"` |
 | `set_label&(s?)b` | Leaf `call` | `args="s?"`, `result="b"` |
 | `tags&(s?[])s[]?` | Leaf `call` | `args="s?[]"`, `result="s[]?"` |
+| `labels!{version:i,*:s}` | Child `event` | `name="labels"`, `payload="{version:i,*:s}"` |
 | `` velocity`Measured at the wheel`!f`speed$m/s` `` | Child `event` | `description="Measured at the wheel"`, ``payload="f`speed$m/s`"`` |
 | `speed$m/s` | `meta` | `text="speed"`, `unit="m/s"` |
 | `speed$m/s[0..50]@ACME` | `meta` | `unit="m/s"`, `low="0"`, `high="50"`, `manufacturer="ACME"` |
 
-The `description` group captures text before the kind marker. The `op_description` group captures text immediately after `&` or `!`. The `args`, `result` and `payload` groups preserve the type expression, including field descriptions. To validate a compound type such as `{motor:{rpm:f},quality?:s}`, parse the captured expression using the type grammar in Section 8.1. For a numeric alias, check that the request enabled `aliases` and that the captured digits represent an integer between 0 and 9007199254740992 inclusive (Section 5.1.3). Apply the topic naming rules in Section 9.1 to concrete event topics.
+The `description` group captures text before the kind marker. The `op_description` group captures text immediately after `&` or `!`. For a nonempty `interfaces` capture, split on commas and trim each name.
+
+The `args`, `result` and `payload` groups extract type expressions, including field descriptions. Validate each expression against Section 8.1 before using it. For example, both patterns capture `{*:i,*:s}`, but the grammar rejects the second wildcard. In `{*:{*:s}}` each wildcard belongs to a different dictionary, so the type is valid. For a numeric alias, check that the request enabled `aliases` and that the captured digits represent an integer between 0 and 9007199254740992 inclusive (Section 5.1.3). Apply the topic naming rules in Section 9.1 to concrete event topics.
 
 ##### Python
 
@@ -1065,7 +1086,7 @@ def description_group(name):
 
 node = re.compile(
     r"(?P<name>[^`]+?)\s*" + description_group("description")
-    + r":\s*(?P<interfaces>(?:[^\s,`]+(?:\s*,\s*[^\s,`]+)*)?)"
+    + r":\s*(?P<interfaces>(?:[^\s,`][^,`]*(?:,\s*[^\s,`][^,`]*)*)?)"
 )
 meta = re.compile(
     r"(?P<text>[^`%#$<\[@]*)(?:%(?P<version>[^`#$<\[@]*))?"
@@ -1139,7 +1160,7 @@ const descriptionGroup = name => "(?:`(?<" + name + ">[^`]*)`\\s*)?";
 
 const node = whole(
   /(?<name>[^`]+?)\s*/.source + descriptionGroup("description")
-  + /:\s*(?<interfaces>(?:[^\s,`]+(?:\s*,\s*[^\s,`]+)*)?)/.source
+  + /:\s*(?<interfaces>(?:[^\s,`][^,`]*(?:,\s*[^\s,`][^,`]*)*)?)/.source
 );
 const meta = whole(
   /(?<text>[^`%#$<\[@]*)(?:%(?<version>[^`#$<\[@]*))?/.source
@@ -1264,11 +1285,16 @@ topic+ |	No |	No
 `topic@4` | No | No
 `topic.*` | Yes | No
 `topic.*(one,nested.two)` | Yes | No
+`topic.**` | Yes | No
+`@12.**` | Yes | No
 `@12.*` | Yes | No
 `@12.*(one,nested.two)` | Yes | No
 `topic@12.*` | No | No
 `topic.*()` | No | No
 `topic.*.child` | No | No
+`**` | No | No
+`topic.**.child` | No | No
+`topic.**(one)` | No | No
 topic.# |	Yes |	No
 topic.+ |	Yes |	No
 topic## |	No |	No
@@ -1485,17 +1511,36 @@ A Subscriber requests the current values of selected leaves and subsequent chang
 | --- | --- | --- |
 | `subroot_path.*` | All visible leaves exactly one level below `subroot_path`. | `"subroot_path"` |
 | `@12.*` | All visible leaves exactly one level below `subroot_path`. | `12` |
+| `subroot_path.**` | All visible, readable leaves at any depth below `subroot_path`. | `"subroot_path"` |
+| `@12.**` | The same recursive selection using the root alias. | `12` |
 | `subroot_path.*(element1,element2)` | Exactly the two named leaves. | `"subroot_path"` |
 | `subroot_path.*(element1,motor.rpm)` | The direct leaf `element1` and the leaf `rpm` under `motor`. | `"subroot_path"` |
 | `@12.*(element1,motor.rpm)` | The same two leaves, with the keys `"element1"` and `"motor.rpm"`. | `12` |
 
 ```itmp
-<subtree filter> ::= <root> '.*' [ '(' <path> { ',' <path> } ')' ]
+<subtree filter> ::= <root> ( '.**' | '.*' [ '(' <path> { ',' <path> } ')' ] )
 <root> ::= <level> { '.' <level> } | '@' <decimal alias>
 <path> ::= <level> { '.' <level> }
 ```
 
 Identify the root branch by its literal topic path or by `@` followed by the decimal digits of its advertised alias (Section 5.1.3). The `@` prefix is valid only at the start of the selector. For example, `12.*` addresses the URI `"12"`, while `@12.*` addresses alias `12`. Each listed path is relative to the resolved root and consists of nonempty, case-sensitive literal topic levels (Section 9.1). Inside the list, `(`, `)` and `,` serve only as delimiters. Whitespace, wildcards within a path, empty items and nested lists are invalid. Path order and repetition do not affect the selection. For subtree delivery, a leaf is a terminal node with a readable application value.
+
+##### Selecting the depth
+
+`storage.*` selects leaves one catalogue level below `storage` and delivers each selected value in full. For example, if `storage.D` is a leaf with the value `{"free_gib":12,"health":{"wear":3}}`, its snapshot entry is `{"D":{"free_gib":12,"health":{"wear":3}}}`. The nested `wear` field travels with the disk value.
+
+If the catalogue instead exposes `D` as a branch with leaves `storage.D.free_gib` and `storage.D.health.wear`, `storage.*` skips that branch. Use `storage.D.*` to receive its direct leaves, including `free_gib`. To select both leaves from the original root, use `storage.*(D.free_gib,D.health.wear)`. The EVENT topic is then `storage`, and its snapshot contains `{"D.free_gib":12,"D.health.wear":3}`.
+
+Use `storage.**` to select all visible, readable leaves below `storage`, including leaves that appear after the initial snapshot. The root itself is excluded. Recursion follows catalogue branches and delivers each leaf value in full, including a dictionary-valued leaf. The recursive selector ends at `**`. Use `.*(path1,path2)` for an explicit list of paths.
+
+For example, this catalogue exposes individual readings under disks C and D. The first EVENT contains the complete snapshot with dotted paths relative to `storage`. When D's wear reading changes, the next EVENT contains only that path.
+
+```text
+->[16, 60, "storage.**"]
+<-[17, 60, 714]
+<-[13, 90, "storage", {"C.free_gib":80,"D.free_gib":12,"D.health.wear":3}]
+<-[13, 91, "storage", {"D.health.wear":4}]
+```
 
 ##### Snapshot and updates
 
@@ -1521,24 +1566,57 @@ The next subscription addresses the same root by alias and selects two leaves at
 <-[13, 83, 12, {"motor.rpm":940}]
 ```
 
-The sender establishes the snapshot and starts tracking changes at the same logical point. It queues later changes until the snapshot is sent. An existing root with no visible direct leaves yields `{}` for `root.*`. An explicitly named path must resolve to a readable leaf. A missing root or named leaf returns ERROR 404, and normal authorization errors apply. If the sender cannot provide a complete current snapshot, it rejects SUBSCRIBE before acknowledging it (ERROR 406, or 413 if the snapshot exceeds the message size limit).
+The sender establishes the snapshot and starts tracking changes at the same logical point. It queues later changes until the snapshot is sent. For an existing root, `root.*` yields `{}` if it selects no direct leaves, and `root.**` yields `{}` if it selects no descendant leaves. An explicitly named path must resolve to a readable leaf. A missing root or named leaf returns ERROR 404, and normal authorization errors apply. If the sender cannot provide a complete current snapshot, it rejects SUBSCRIBE before acknowledging it (ERROR 406, or 413 if the snapshot exceeds the message size limit).
 
-Each update contains only values that differ from the last values delivered for their paths. Apply each supplied key as a replacement and keep the cached values for absent keys. For a leaf declared as `tags!s[]?`, `{"tags":[]}` sets the value to an empty array and `{"tags":null}` sets it to null. A newly visible direct leaf under `root.*` appears under its own name with its first value. The sender suppresses unchanged values and empty updates. To refresh the cached list after a leaf disappears, the Subscriber can unsubscribe and subscribe again for a new snapshot.
+Each update reports changes since the last delivery. Replace each supplied value and keep cached values for keys omitted from the update. For a statically named leaf such as `tags!s[]?`, `{"tags":[]}` sets its value to an empty array and `{"tags":null}` sets its value to null. For a disappearing child exposed through `*:T`, apply the removal rule below. A newly visible direct leaf under `root.*` appears under its own name with its first value. The sender suppresses unchanged values and empty updates. The Subscriber can refresh the entire view by unsubscribing and subscribing again.
 
-`changes_only` applies to ordinary subscriptions. For subtree selectors, an accepted `min_interval_ms` applies only to updates and is measured across the subscription from the last send, including the snapshot. At each permitted send, compare the latest pending value per path against its delivered value (Section 9.3.1).
+For example, suppose `plant` has direct leaves `enabled!b` and `labels!{version:i,*:s}`, and a deeper leaf `plant.motor.rpm`. In DESCRIBE, `*:s` describes fields inside the value of `labels`. In SUBSCRIBE, `plant.*` selects the two direct leaves. When `color` changes, the update carries the entire new value of the `labels` leaf.
+
+```text
+->[16, 54, "plant.*"]
+<-[17, 54, 712]
+<-[13, 84, "plant", {"enabled":true,"labels":{"version":2,"color":"green"}}]
+<-[13, 85, "plant", {"labels":{"version":2,"color":"blue"}}]
+```
+
+The selector `plant.*(enabled,motor.rpm)` can reach the deeper catalogue leaf by its dotted path. A dictionary key such as `color` does not create a child topic. In this catalogue, `plant.*(labels.color)` therefore returns ERROR 404.
+
+`changes_only` applies to ordinary subscriptions. For subtree selectors, an accepted `min_interval_ms` applies only to updates and is measured across the subscription from the last send, including the snapshot. At each permitted send, compare each pending path's presence and, if present, its current value with the last delivered state (Section 9.3.1).
 
 Each accepted subtree SUBSCRIBE creates a separate subscription with its own ID, even when selectors share a root or are identical. Delivery of changes that match multiple subscriptions is implementation-defined. UNSUBSCRIBE with the ID from the reply ends that subscription (Section 9.3.2).
 
+##### Removal of a wildcard member
+
+When a branch exposes the members of `{*:T}` as child topics, a null update for one of those children means that the named member has disappeared. Remove that member and its cached contents. A later value for the same name creates it again. A complete snapshot includes only members that currently exist.
+
+For example, the branch descriptor `storage.!{*:{free_gib:i}}` describes a disk dictionary. This node also exposes each installed disk as a child topic. A subscriber to `storage.*` first sees disks C and D. Ejecting D removes only D. Reinserting it delivers its current value.
+
+```text
+->[16, 55, "storage.*"]
+<-[17, 55, 713]
+<-[13, 86, "storage", {"C":{"free_gib":80},"D":{"free_gib":12}}]
+<-[13, 87, "storage", {"D":null}]
+<-[13, 88, "storage", {"D":{"free_gib":16}}]
+```
+
+An ordinary subscriber to the concrete topic `storage.D` receives the ejection as `[13,89,"storage.D",[null]]`. The one-element Arguments list carries the removal marker even though a present disk has an object value. The subtree form above carries the marker under the relative key `D`.
+
+The marker applies to updates for the wildcard child itself. In a complete dictionary of type `{*:T?}`, `{"D":null}` contains a present key and `{}` contains none. To report an unknown reading through child updates while a disk is still installed, use a nullable field such as `{"free_gib":null}` with the member type `{free_gib:i?}`.
+
 ##### Compatibility with older peers
 
-A receiver MUST reject a malformed selector with ERROR 400. A receiver implementing the current filter grammar that does not support subtree delivery MUST reject a valid selector with ERROR 501 and create no subscription.
+Recursive delivery is optional even for a peer that supports `root.*`. The peer receiving SUBSCRIBE (a Broker or a Publisher on a direct link) MUST return ERROR 501 if it recognizes the requested selector but does not implement that delivery mode. It MUST return ERROR 400 for malformed syntax. Both errors echo the request ID and create no subscription. A peer using the earlier grammar may report ERROR 400 for `root.**`.
 
 ```text
 ->[16, 53, "subroot_path.*"]
 <-[5, 53, 501, "Subtree subscriptions are not supported"]
+->[16, 61, "storage.**"]
+<-[5, 61, 501, "Recursive subtree subscriptions are not supported"]
+->[16, 62, "storage.**(D.free_gib)"]
+<-[5, 62, 400, "A recursive subtree selector cannot include a path list"]
 ```
 
-Older strict validators can reject the filter as invalid. Earlier loose topic rules allowed a literal `*`, so some older nodes may acknowledge a name-based selector as an ordinary topic. The Subscriber initializes its view from the snapshot with the root address requested in SUBSCRIBE. If the snapshot never arrives, it can unsubscribe using the returned subscription ID after a local timeout.
+If recursive delivery is unavailable but the peer supports `root.*`, the Subscriber can use DESCRIBE to discover branches and subscribe to their direct leaves separately. Earlier loose topic rules allowed a literal `*`, so some older nodes may acknowledge a name-based selector as an ordinary topic. The Subscriber initializes its view from the snapshot with the root address requested in SUBSCRIBE. If the snapshot never arrives, it can unsubscribe using the returned subscription ID after a local timeout.
 
 ### 9.4. Publishing and Events
 
