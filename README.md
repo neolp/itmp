@@ -1223,6 +1223,8 @@ Publish & Subscribe operations are mandatory for the respective roles. Section 6
 
 A topic's canonical name is a nonempty, case-sensitive URI (Section 5.1.1) consisting of one or more nonempty levels separated by dots. A topic name MUST NOT contain whitespace, `` ` ``, `+`, `#`, `@` or `*`. Subtree filters use `*` to select leaves and may use a leading `@` to address the root by alias (Section 9.3.3). A concrete topic may also have an advertised numeric alias (Section 5.1.3).
 
+For a subscription to the entire catalogue (`**`), the empty string in `EVENT.Topic` identifies the catalogue root. Concrete publication topics remain subject to the nonempty URI rule.
+
 In comparison to a message queue a topic is very lightweight. There is no need for a client to create the desired topic before publishing or subscribing to it, because a broker accepts each valid topic without any prior initialization.
 
 Here are a few example topics:
@@ -1292,7 +1294,9 @@ topic+ |	No |	No
 `topic@12.*` | No | No
 `topic.*()` | No | No
 `topic.*.child` | No | No
-`**` | No | No
+`**` | Yes | No
+`.**` | No | No
+`**(one)` | No | No
 `topic.**.child` | No | No
 `topic.**(one)` | No | No
 topic.# |	Yes |	No
@@ -1513,14 +1517,24 @@ A Subscriber requests the current values of selected leaves and subsequent chang
 | `@12.*` | All visible leaves exactly one level below `subroot_path`. | `12` |
 | `subroot_path.**` | All visible, readable leaves at any depth below `subroot_path`. | `"subroot_path"` |
 | `@12.**` | The same recursive selection using the root alias. | `12` |
+| `**` | All visible, readable leaves in the responding peer's catalogue, including top-level leaves. | `""` |
 | `subroot_path.*(element1,element2)` | Exactly the two named leaves. | `"subroot_path"` |
 | `subroot_path.*(element1,motor.rpm)` | The direct leaf `element1` and the leaf `rpm` under `motor`. | `"subroot_path"` |
 | `@12.*(element1,motor.rpm)` | The same two leaves, with the keys `"element1"` and `"motor.rpm"`. | `12` |
 
 ```itmp
-<subtree filter> ::= <root> ( '.**' | '.*' [ '(' <path> { ',' <path> } ')' ] )
+<subtree filter> ::= '**' | <root> ( '.**' | '.*' [ '(' <path> { ',' <path> } ')' ] )
 <root> ::= <level> { '.' <level> } | '@' <decimal alias>
 <path> ::= <level> { '.' <level> }
+```
+
+Bare `**` starts at the same catalogue root as DESCRIBE with `""`. For this subscription the EVENT keys are full canonical leaf URIs, with no leading dot. The first snapshot is `{}` if the catalogue has no visible, readable leaves. Later updates include newly visible leaves. The ordinary `#` filter delivers individual publications on their concrete topics (Section 9.2).
+
+```text
+->[16, 63, "**"]
+<-[17, 63, 715]
+<-[13, 92, "", {"online":true,"storage.D.free_gib":12,"motor.rpm":900}]
+<-[13, 93, "", {"motor.rpm":950}]
 ```
 
 Identify the root branch by its literal topic path or by `@` followed by the decimal digits of its advertised alias (Section 5.1.3). The `@` prefix is valid only at the start of the selector. For example, `12.*` addresses the URI `"12"`, while `@12.*` addresses alias `12`. Each listed path is relative to the resolved root and consists of nonempty, case-sensitive literal topic levels (Section 9.1). Inside the list, `(`, `)` and `,` serve only as delimiters. Whitespace, wildcards within a path, empty items and nested lists are invalid. Path order and repetition do not affect the selection. For subtree delivery, a leaf is a terminal node with a readable application value.
@@ -1544,7 +1558,7 @@ For example, this catalogue exposes individual readings under disks C and D. The
 
 ##### Snapshot and updates
 
-On accepting a subtree subscription, the sender MUST immediately follow SUBSCRIBED (17) or RESULT (9) with one complete snapshot. The snapshot and all updates use the standard EVENT (Section 9.4.1). `Request` is an event ID chosen by the sender. For every EVENT on this subscription, `Topic` MUST be the root URI string if the selector names the root, or the bare integer if the selector uses `@<decimal alias>`. `Arguments` is a JSON object or CBOR map keyed by relative path. Each entry holds the leaf's application value. Scalars are encoded directly, and a list or dictionary retains its declared shape. Keys always use names, including when a leaf has a numeric alias.
+On accepting a subtree subscription, the sender MUST immediately follow SUBSCRIBED (17) or RESULT (9) with one complete snapshot. The snapshot and all updates use the standard EVENT (Section 9.4.1). `Request` is an event ID chosen by the sender. For every EVENT on this subscription, `Topic` MUST be the empty string for bare `**`, the root URI string for a named branch, or the bare integer for `@<decimal alias>`. `Arguments` is a JSON object or CBOR map keyed by relative path. Each entry holds the leaf's application value. Scalars are encoded directly, and a list or dictionary retains its declared shape. Keys always use names, including when a leaf has a numeric alias.
 
 For example, `subroot_path` has three direct leaves and a branch named `motor`. Both peers here accept the request-specific replies in Section 6.2.1. The snapshot arrives even if all three values have been stable for hours. Changing `element1` from 34 to 35 then produces a one-key update.
 
@@ -1605,7 +1619,7 @@ The marker applies to updates for the wildcard child itself. In a complete dicti
 
 ##### Compatibility with older peers
 
-Recursive delivery is optional even for a peer that supports `root.*`. The peer receiving SUBSCRIBE (a Broker or a Publisher on a direct link) MUST return ERROR 501 if it recognizes the requested selector but does not implement that delivery mode. It MUST return ERROR 400 for malformed syntax. Both errors echo the request ID and create no subscription. A peer using the earlier grammar may report ERROR 400 for `root.**`.
+Recursive delivery is optional even for a peer that supports `root.*`. The peer receiving SUBSCRIBE (a Broker or a Publisher on a direct link) MUST return ERROR 501 if it recognizes the requested selector but does not implement that delivery mode. It MUST return ERROR 400 for malformed syntax. Both errors echo the request ID and create no subscription. A peer using an earlier grammar may report ERROR 400 for `root.**` or bare `**`.
 
 ```text
 ->[16, 53, "subroot_path.*"]
@@ -1635,7 +1649,7 @@ A Publisher sends an EVENT to a Broker, and a Broker or directly connected Publi
 [EVENT, Request:id, Topic:uri|alias, Arguments, Options:dict]
 ```
 
-`Request` is an ephemeral ID chosen by the sender. For delivery to a Subscriber, `Topic` MUST use the address form chosen in SUBSCRIBE for the lifetime of that subscription. An exact URI or an ordinary `+` or `#` filter yields the concrete topic URI. An exact integer alias yields that integer. A subtree selector yields the root URI for a named root and the integer for an `@`-prefixed root (Section 9.3.3).
+`Request` is an ephemeral ID chosen by the sender. For delivery to a Subscriber, `Topic` MUST use the address form chosen in SUBSCRIBE for the lifetime of that subscription. An exact URI or an ordinary `+` or `#` filter yields the concrete topic URI. An exact integer alias yields that integer. A subtree selector yields the root URI for a named root, the integer for an `@`-prefixed root, or `""` for bare `**` (Section 9.3.3).
 
 For an EVENT published to a Broker outside a subscription, the sender uses the canonical topic URI until it advertises that topic's alias to the Broker, then uses the integer on that session or binding (Section 5.1.3).
 
